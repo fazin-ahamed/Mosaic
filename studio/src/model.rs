@@ -263,8 +263,12 @@ pub fn parts(path: &Path) -> Result<Vec<PathBuf>> {
     }
     Ok(vec![path.into()])
 }
-pub fn digest(path: &Path, mut progress: impl FnMut(u64) -> Result<()>) -> Result<String> {
-    let mut file = File::open(path)?;
+pub fn digest(path: &Path, progress: impl FnMut(u64) -> Result<()>) -> Result<String> {
+    digest_file(&mut File::open(path)?, progress)
+}
+
+pub fn digest_file(file: &mut File, mut progress: impl FnMut(u64) -> Result<()>) -> Result<String> {
+    file.rewind()?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0; 1024 * 1024];
     let mut chunks = 0;
@@ -304,7 +308,7 @@ pub fn digest(path: &Path, mut progress: impl FnMut(u64) -> Result<()>) -> Resul
             let end = file.stream_position()?;
             let start = end.saturating_sub(32 << 20);
             let _ = rustix::fs::fadvise(
-                &file,
+                &*file,
                 start,
                 std::num::NonZeroU64::new(end - start),
                 rustix::fs::Advice::DontNeed,

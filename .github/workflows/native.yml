@@ -44,6 +44,24 @@ jobs:
       - run: python -m compileall -q studio/native.py studio/qualify.py research/qwen4-35b-a3b/frontier/refresh/publish/runtime
       - run: cargo test --locked --release --manifest-path studio/Cargo.toml
       - run: cargo build --locked --release --manifest-path studio/Cargo.toml
+      - name: Launch the native executable and inspect a tiny GGUF header
+        shell: python
+        run: |
+          from pathlib import Path
+          import json, os, struct, subprocess, tempfile
+          def string(value):
+              return struct.pack("<Q", len(value)) + value.encode()
+          app = Path("studio/target/release/mosaic-studio" + (".exe" if os.name == "nt" else ""))
+          with tempfile.TemporaryDirectory() as tmp:
+              gguf = Path(tmp) / "local fixture.gguf"
+              data = struct.pack("<4sIQQ", b"GGUF", 3, 1, 5)
+              data += string("general.architecture") + struct.pack("<I", 8) + string("llama")
+              for key, value in [("context_length", 2048), ("attention.head_count", 8),
+                                 ("embedding_length", 128), ("block_count", 1)]:
+                  data += string("llama." + key) + struct.pack("<II", 4, value)
+              gguf.write_bytes(data)
+              result = subprocess.check_output([app, "--inspect", gguf], env=dict(os.environ, MOSAIC_HOME=tmp))
+              assert json.loads(result)["limit"] == 2048
       - uses: actions/upload-artifact@v4
         with:
           name: studio-${{ matrix.os }}
@@ -87,13 +105,14 @@ jobs:
         env:
           JOBS: '3'
         run: |
-          import sys
+          import subprocess, sys
           from pathlib import Path
           sys.path.insert(0, "research/qwen4-35b-a3b/frontier/refresh/publish")
           from runtime import portable
           root = Path.cwd() / "backend"
           root.mkdir()
           portable.build(root, "${{ matrix.backend }}", compile_only=True)
+          subprocess.run([portable.binary(root, "${{ matrix.backend }}"), "--version"], check=True)
       - uses: actions/upload-artifact@v4
         with:
           name: worker-${{ matrix.os }}

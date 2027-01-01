@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
     fs,
-    io::Write,
+    io::{Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -140,7 +140,8 @@ async fn download_part(
     let path = dest.with_file_name(format!(".{hash}.part"));
     let mut written = partial_len(&path, bytes)?;
     let mut opts = fs::OpenOptions::new();
-    opts.create(true).read(true).append(true);
+    // Windows append-only handles cannot truncate when a mirror ignores Range.
+    opts.create(true).read(true).write(true).truncate(false);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -181,6 +182,7 @@ async fn download_part(
             }
             _ => anyhow::bail!("Expected a full or partial file response"),
         }
+        file.seek(SeekFrom::Start(written))?;
         while let Some(block) = response.chunk().await? {
             written += block.len() as u64;
             ensure!(written <= bytes, "File exceeds manifest size");
@@ -193,7 +195,8 @@ async fn download_part(
         written == bytes,
         "Download interrupted. Choose it again to resume."
     );
-    if digest(&path, |_| progress(written))? != hash {
+    // A second handle cannot read through our Windows byte-range lock.
+    if crate::model::digest_file(&mut file, |_| progress(written))? != hash {
         drop(file);
         fs::remove_file(path)?;
         anyhow::bail!("SHA-256 mismatch. Removed the incomplete copy. Retry to download again.");
@@ -301,6 +304,19 @@ mod tests {
             assert_eq!(fs::read(&dest).unwrap(), b"abcdef");
             assert!(!part.exists());
         }
+    }
+    #[tokio::test]
+    async fn complete_partial_is_verified_without_redownloading() {
+        use sha2::{Digest, Sha256};
+        let hash = format!("{:x}", Sha256::digest(b"complete"));
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("file.gguf");
+        let part = dir.path().join(format!(".{hash}.part"));
+        fs::write(&part, b"complete").unwrap();
+        let request = reqwest::Client::new().get("http://127.0.0.1:0");
+        download_part(request, &dest, 8, &hash, |_| Ok(())).await.unwrap();
+        assert_eq!(fs::read(dest).unwrap(), b"complete");
+        assert!(!part.exists());
     }
     #[tokio::test]
     async fn rejects_bad_ranges_and_bad_digests_before_publishing() {
