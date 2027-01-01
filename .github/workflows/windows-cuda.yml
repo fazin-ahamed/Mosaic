@@ -1,0 +1,39 @@
+name: Native Windows CUDA
+on:
+  workflow_dispatch:
+  push:
+    branches: ['release/studio-*']
+    paths:
+      - '.github/workflows/windows-cuda.yml'
+      - 'scripts/windows_cuda.py'
+      - 'research/qwen4-35b-a3b/frontier/refresh/publish/runtime/**'
+permissions:
+  contents: read
+jobs:
+  cuda:
+    runs-on: windows-2025
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/windows_cuda.py
+            research/qwen4-35b-a3b/frontier/refresh/publish/runtime
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build Pascal and Ampere binaries with forward-compatible PTX
+        run: python -u scripts/windows_cuda.py
+        env:
+          JOBS: '4'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: worker-windows-cuda
+          if-no-files-found: error
+          path: backend
+          compression-level: 4

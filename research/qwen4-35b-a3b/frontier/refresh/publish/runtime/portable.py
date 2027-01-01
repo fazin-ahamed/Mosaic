@@ -86,8 +86,8 @@ def build(root,backend,*,compile_only=False):
         if shutil.disk_usage(root).free<6<<30:raise SystemExit('Allow at least 6 GiB of free disk for the build.')
         if backend=='cuda':
             from . import win_cuda
-            env,cuda_flags,info=win_cuda.setup()
-            win_cuda.probe(root,env,info)
+            env,cuda_flags,info=win_cuda.setup(release=compile_only)
+            if not compile_only:win_cuda.probe(root,env,info)
         else:doctor(root,backend)
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         work=Path(tmp)

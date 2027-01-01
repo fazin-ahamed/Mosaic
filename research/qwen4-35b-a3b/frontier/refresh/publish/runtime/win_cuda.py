@@ -91,8 +91,10 @@ def host_tools(env):
             not find('link.exe') or not find('rc.exe') or not env.get('INCLUDE') or not env.get('LIB')):
         raise CompatibilityError('Use the x64 Native Tools Command Prompt for VS 2022 with MSVC and a Windows SDK.')
 
-def setup(bluefire=False):
-    driver,cards=devices()
+def setup(bluefire=False, *, release=False):
+    # The Windows release runner has no driver. Include native Pascal and
+    # Ampere code plus PTX for cards between and beyond the two targets.
+    driver,cards=(12090,[61,86]) if release else devices()
     root,version=select(os.environ,driver,cards,bluefire)
     env=environment(root,os.environ)
     host_tools(env)
@@ -101,6 +103,11 @@ def setup(bluefire=False):
            '-DCMAKE_CUDA_COMPILER='+Path(env['CUDACXX']).as_posix(),'-DCUDAToolkit_ROOT='+root.as_posix(),
            '-DCMAKE_CUDA_ARCHITECTURES='+arches,'-DGGML_CUDA_CCCL_VERSION=']
     info=dict(nvcc=version,architectures=arches,driver_api=driver)
+    if release:
+        if not version.startswith('12.9.'):
+            raise CompatibilityError('The Windows release requires CUDA 12.9.')
+        info.pop('driver_api')
+        flags.extend(['-DGGML_CUDA_NO_VMM=ON','-DGGML_NATIVE=OFF'])
     print('CUDA toolkit',version,'| GPU targets',arches,'| driver API',driver)
     return env,flags,info
 
