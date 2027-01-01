@@ -1,0 +1,101 @@
+name: Native Studio
+on:
+  workflow_dispatch:
+  push:
+    branches: ['release/studio-*']
+    paths:
+      - 'studio/**'
+      - 'research/qwen4-35b-a3b/frontier/refresh/publish/runtime/**'
+      - '.github/workflows/native.yml'
+  pull_request:
+    paths: ['studio/**', '.github/workflows/native.yml']
+permissions:
+  contents: read
+jobs:
+  studio:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            studio
+            research/qwen4-35b-a3b/frontier/refresh/publish
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev libasound2-dev libxcb-xkb-dev libx11-xcb-dev libvulkan-dev
+      - if: runner.os == 'macOS'
+        run: |
+          test "$(uname -m)" = arm64
+          xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: studio
+          cache-on-failure: 'true'
+      - run: python -m compileall -q studio/native.py studio/qualify.py research/qwen4-35b-a3b/frontier/refresh/publish/runtime
+      - run: cargo test --locked --release --manifest-path studio/Cargo.toml
+      - run: cargo build --locked --release --manifest-path studio/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            studio/target/release/mosaic-studio
+            studio/target/release/mosaic-studio.exe
+  inference:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-2025, backend: vulkan}
+          - {os: macos-15, backend: metal}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: research/qwen4-35b-a3b/frontier/refresh/publish/runtime
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install vulkan-sdk -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sdk = (Get-ChildItem C:\VulkanSDK -Directory | Sort-Object Name -Descending | Select-Object -First 1).FullName
+          "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
+          "$sdk\Bin" >> $env:GITHUB_PATH
+      - if: runner.os == 'macOS'
+        run: |
+          test "$(uname -m)" = arm64
+          xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Compile the pinned server without requiring a physical GPU
+        shell: python
+        env:
+          JOBS: '3'
+        run: |
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "research/qwen4-35b-a3b/frontier/refresh/publish")
+          from runtime import portable
+          root = Path.cwd() / "backend"
+          root.mkdir()
+          portable.build(root, "${{ matrix.backend }}", compile_only=True)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: worker-${{ matrix.os }}
+          if-no-files-found: error
+          path: backend

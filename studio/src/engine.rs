@@ -1,0 +1,992 @@
+use crate::{
+    model::{self, Device, Model},
+    mosaic,
+};
+use anyhow::{Context, Result, bail, ensure};
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{Arc, OnceLock},
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Config {
+    pub model: Model,
+    pub ctx: u32,
+    pub gpu: bool,
+    #[serde(default)]
+    pub slots: u64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Trial {
+    pub reference_ms: [u64; 3],
+    pub candidate_ms: [u64; 3],
+    pub matched: usize,
+    pub first_difference: Option<usize>,
+    pub cache: bool,
+    pub config: Config,
+    pub device: String,
+    pub build: String,
+}
+pub fn median(mut x: [u64; 3]) -> u64 {
+    x.sort();
+    x[1]
+}
+
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
+pub struct Stats {
+    pub total: u64,
+    pub completion: u64,
+    pub first_ms: Option<u64>,
+    pub elapsed_ms: u64,
+    pub decode_tps: Option<f64>,
+}
+#[derive(Clone)]
+pub struct Engine {
+    client: Client,
+    url: String,
+    key: String,
+    pub name: String,
+    pub ctx: u32,
+    pub config: Option<Config>,
+    pub run_dir: Option<PathBuf>,
+    pub before_load: Option<Device>,
+    pub build: String,
+    pub device: String,
+    _lease: Option<Arc<tempfile::NamedTempFile>>,
+    exited: Arc<OnceLock<String>>,
+}
+fn gpu_confirmed(log: &str) -> bool {
+    log.lines().any(|l| {
+        l.contains("CUDA0")
+            && l.split_once("model buffer size =")
+                .and_then(|(_, v)| v.split_whitespace().next()?.parse::<f64>().ok())
+                .is_some_and(|n| n > 0.)
+    }) && log.lines().any(|l| {
+        l.contains("offloaded ") && l.contains("layers to GPU") && !l.contains("offloaded 0/")
+    })
+}
+fn local_client() -> Result<Client> {
+    Ok(Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(2))
+        .timeout(Duration::from_secs(180))
+        .build()?)
+}
+fn repo() -> PathBuf {
+    crate::studio_dir().parent().unwrap().to_owned()
+}
+fn server() -> PathBuf {
+    repo().join("research/qwen4-35b-a3b/runtime-b13024/llama-b13024/llama-server")
+}
+
+// Preflight and worker launch must select the same pinned CUDA build.
+fn dflash_worker(ctx: u32, slots: u64) -> (&'static str, Option<&'static str>) {
+    match (ctx, slots) {
+        (mosaic::LONG, mosaic::PAGED) => ("run-20270101-native/build2", Some("--shared")),
+        (_, mosaic::PAGED) => ("run-20270101-prefetch/build2", Some("--paged")),
+        _ => ("run-20270101-spec/build2", None),
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn guarded_worker(args: &[String]) -> Result<()> {
+    use rustix::fs::{Advice, fadvise};
+    use rustix::process::{Pid, Signal, kill_process};
+    ensure!(args.len() == 8, "Invalid worker arguments");
+    let scope = fs::read_to_string("/proc/self/cgroup")?;
+    ensure!(
+        scope.contains("/mosaic-worker-") && scope.trim_end().ends_with(".scope"),
+        "The Linux worker requires Mosaic containment"
+    );
+    let lease = Path::new(&args[2]);
+    let parent = Path::new("/proc").join(args[3].parse::<u32>()?.to_string());
+    let port = args[4].parse::<u16>()?;
+    let ctx = args[5].parse::<u32>()?;
+    let model = Path::new(&args[7]);
+    ensure!(
+        lease.exists() && parent.exists() && !model::too_hot(),
+        "Worker lease expired or storage too warm"
+    );
+    let parts = model::parts(model)?
+        .iter()
+        .map(fs::File::open)
+        .collect::<std::io::Result<Vec<_>>>()?;
+    if let Some(slots) = args[6]
+        .strip_prefix("msc-")
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|n| mosaic::speculative(*n))
+    {
+        use std::os::unix::process::CommandExt;
+        ensure!(
+            parts.len() == 2 && mosaic::Ring::new(ctx, slots).slots == slots,
+            "DFlash2 requires Qwen4 Unified at 8K or 128K"
+        );
+        mosaic::Ring::new(ctx, slots).check(&Device::detect(), ctx)?;
+        let mut cmd = Command::new(repo().join("research/qwen4-35b-a3b/spec/worker.sh"));
+        if let Some(mode) = dflash_worker(ctx, slots).1 {
+            cmd.arg(mode).arg(ctx.to_string());
+        }
+        cmd.arg("serve").arg(lease).arg(&args[3]).arg(&args[4]);
+        return Err(cmd.exec().into());
+    }
+    let mut cmd = if let Some(value) = args[6].strip_prefix("msc-") {
+        let slots = value.parse::<u64>()?;
+        let ring = mosaic::Ring::new(ctx, slots);
+        ensure!(
+            parts.len() == 2 && (16..=mosaic::SPEED).contains(&slots) && slots == ring.slots,
+            "Invalid Mosaic placement"
+        );
+        ring.check(&Device::detect(), ctx)?;
+        let mut cmd = Command::new(mosaic::runtime().join("llama-server"));
+        mosaic::configure(&mut cmd, ring);
+        cmd
+    } else {
+        ensure!(
+            matches!(args[6].as_str(), "cpu" | "gpu"),
+            "Invalid execution mode"
+        );
+        let mut cmd = Command::new(server());
+        if args[6] == "cpu" {
+            cmd.args(["-ngl", "0"]).env("CUDA_VISIBLE_DEVICES", "");
+        } else {
+            cmd.env("LD_LIBRARY_PATH",repo().join("research/qwen4-35b-a3b/runtime-b13024/cudart-llama-b13024-bin-ubuntu-cuda-12.8-x64"));
+            cmd.args(["-ngl", "999", "--device", "CUDA0"]);
+        }
+        cmd
+    };
+    cmd.args([
+        "--host",
+        "127.0.0.1",
+        "--port",
+        &port.to_string(),
+        "--api-key-file",
+    ])
+    .arg(lease)
+    .args([
+        "-lv",
+        "4",
+        "--no-webui",
+        "--parallel",
+        "1",
+        "--ctx-size",
+        &ctx.to_string(),
+        "-t",
+        "2",
+        "--no-context-shift",
+        "-m",
+    ])
+    .arg(model);
+    let ready = PathBuf::from(std::env::var_os("H2_OUTPUT_DIR").context("Missing run directory")?)
+        .join("ready");
+    let mut loading = args[6].starts_with("msc-");
+    let mut previous = mosaic::Pressure::read();
+    let mut child = cmd.spawn()?;
+    let mut overheated = false;
+    while lease.exists() && parent.exists() {
+        if model::too_hot() {
+            overheated = true;
+            break;
+        }
+        if let Some(exit) = child.try_wait()? {
+            ensure!(exit.success(), "llama-server exited {exit}");
+            return Ok(());
+        }
+        for f in &parts {
+            let _ = fadvise(f, 0, None, Advice::DontNeed);
+        }
+        loading = loading && !ready.exists();
+        if !loading {
+            std::thread::sleep(Duration::from_millis(400));
+            continue;
+        }
+        // Pace host registration and upload only. Sweep clean model pages
+        // throughout the load, including while CUDA is allocating buffers.
+        let warm = !model::ready_to_load();
+        let slow = previous.slow_upload(ctx);
+        let pid = Pid::from_child(&child);
+        std::thread::sleep(Duration::from_millis(if slow { 12 } else { 50 }));
+        if !ready.exists() && kill_process(pid, Signal::STOP).is_ok() {
+            let delay = if slow {
+                1300
+            } else if warm {
+                820
+            } else {
+                550
+            };
+            let paused = Instant::now();
+            loop {
+                for f in &parts {
+                    let _ = fadvise(f, 0, None, Advice::DontNeed);
+                }
+                if ready.exists() || !lease.exists() || !parent.exists() || model::too_hot() {
+                    break;
+                }
+                if paused.elapsed() >= Duration::from_millis(delay) {
+                    // Defer the next first-touch burst if the desktop is
+                    // reclaiming pages. The external guard keeps running.
+                    let now = mosaic::Pressure::read();
+                    let busy = now.busy(previous);
+                    previous = now;
+                    if !busy {
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            if model::too_hot() {
+                overheated = true;
+                break;
+            }
+            kill_process(pid, Signal::CONT)?;
+        }
+    }
+    let _ = child.kill();
+    child.wait()?;
+    ensure!(
+        !overheated,
+        "Storage temperature limit reached. Let the drive cool before retrying."
+    );
+    Ok(())
+}
+
+fn stop_message(dir: &Path) -> String {
+    let record = fs::read_to_string(dir.join("supervisor.json")).unwrap_or_default();
+    let record = serde_json::from_str::<Value>(&record).unwrap_or_default();
+    if let Some(why) = record["stopped_reason"].as_str() {
+        return match why {
+            "system_swapout_rate" | "system_swap_growth" | "memory_psi_full"
+            | "mem_available_below_reserve" | "worker_cgroup_swap"
+            | "worker_rss_over_envelope" | "host_mem_available_below_policy_floor" =>
+                "Mosaic stopped to protect desktop memory. Free some RAM and retry once memory pressure settles.".into(),
+            "global_free_vram_below_floor" =>
+                "Mosaic stopped to protect GPU memory. Close other GPU workloads and retry.".into(),
+            "wall_timeout" => "The one-hour session ended. Open the model again to continue.".into(),
+            _ => format!("Mosaic stopped ({why}). See {}", dir.display()),
+        };
+    }
+    let log = fs::read_to_string(dir.join("stderr.log")).unwrap_or_default();
+    if let Some(message) = log
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("Error: "))
+    {
+        return message.into();
+    }
+    let reason = fs::read_to_string(dir.with_extension("log")).unwrap_or_default();
+    format!(
+        "Mosaic stopped. {} See {}",
+        reason
+            .lines()
+            .last()
+            .unwrap_or("Reload the model to continue."),
+        dir.display()
+    )
+}
+
+impl Engine {
+    pub fn dflash(&self) -> bool {
+        self.config
+            .as_ref()
+            .is_some_and(|c| c.model.unified && mosaic::speculative(c.slots))
+    }
+    pub fn stopped(&self) -> bool {
+        self.sleeping() || self.exited.get().is_some()
+    }
+    pub fn sleeping(&self) -> bool {
+        self.config.is_some() && self._lease.is_none()
+    }
+    pub fn suspend(&mut self) {
+        // Dropping the final lease makes the supervisor release the model.
+        // Keep the profile and exit notification for a subsequent wake.
+        self._lease = None;
+        self.before_load = None;
+        self.device = "Sleeping · Send a message to reload".into();
+    }
+    pub fn exit_message(&self) -> Option<&str> {
+        if self.sleeping() {
+            return None;
+        }
+        self.exited.get().map(String::as_str)
+    }
+    pub async fn release(self) -> Result<()> {
+        if self.config.is_none() {
+            return Ok(());
+        }
+        let done = self.exited.clone();
+        drop(self); // Last lease tells the old guard to release its CPU/GPU buffers.
+        for _ in 0..100 {
+            if done.get().is_some() {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        bail!("Previous model is still unloading. Retry in a few seconds.")
+    }
+    pub fn identity(&self) -> String {
+        if let Some(cfg) = &self.config {
+            cfg.model.hashes.join("-")
+        } else {
+            format!("{} @ {}", self.name, self.url)
+        }
+    }
+    fn request(&self, endpoint: &str) -> reqwest::RequestBuilder {
+        let url = format!("{}{endpoint}", self.url);
+        let req = if matches!(endpoint, "/v1/models" | "/props") {
+            self.client.get(url)
+        } else {
+            self.client.post(url)
+        };
+        if self.key.is_empty() {
+            req
+        } else {
+            req.bearer_auth(&self.key)
+        }
+    }
+    pub async fn connect(port: u16) -> Result<Vec<Self>> {
+        ensure!(port > 0, "Enter a local server port");
+        let mut engine = Self {
+            url: format!("http://127.0.0.1:{port}"),
+            client: local_client()?,
+            key: String::new(),
+            name: String::new(),
+            ctx: 0,
+            config: None,
+            run_dir: None,
+            before_load: None,
+            build: String::new(),
+            device: format!("Local port {port}"),
+            _lease: None,
+            exited: Arc::default(),
+        };
+        let data: Value = engine
+            .request("/v1/models")
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let mut engines = vec![];
+        for row in data["data"]
+            .as_array()
+            .context("Missing model list")?
+            .iter()
+            .take(128)
+        {
+            if let Some(name) = row["id"].as_str().filter(|s| !s.is_empty()) {
+                engine.name = name.to_string();
+                engines.push(engine.clone())
+            }
+        }
+        ensure!(!engines.is_empty(), "This server has no loaded models.");
+        Ok(engines)
+    }
+    pub fn check(model: &Model, dev: &Device, ctx: u32, gpu: bool, slots: u64) -> Result<()> {
+        if crate::native::ENABLED {
+            return crate::native::check(model, dev, ctx, gpu, slots);
+        }
+        ensure!(
+            cfg!(target_os = "linux") && repo().join("scripts/mosaic_local_run.py").is_file(),
+            "Local inference needs the Linux Mosaic guard."
+        );
+        if model.unified {
+            let plan = mosaic::Ring::new(ctx, slots);
+            ensure!(
+                gpu && ((16..=mosaic::SPEED).contains(&slots) || mosaic::speculative(slots))
+                    && plan.slots == slots
+                    && ctx <= model.limit,
+                "Invalid Mosaic cache profile"
+            );
+            if mosaic::speculative(slots) {
+                let h = repo().join("research/qwen4-35b-a3b");
+                let (path, _) = dflash_worker(ctx, slots);
+                ensure!(
+                    model.path.canonicalize()?.parent()
+                        == Some(h.join("frontier/refresh/exact93").as_path())
+                        && h.join("spec/worker.sh").is_file()
+                        && repo()
+                            .join("artifacts/goal_loop")
+                            .join(path)
+                            .join("work/live.so")
+                            .is_file(),
+                    "DFlash2 needs the local exact93 pair and matching worker."
+                );
+            }
+            return plan.check(dev, ctx);
+        }
+        ensure!(
+            slots == 0 && server().is_file(),
+            "Missing standard GGUF runtime."
+        );
+        model.check(dev, ctx, gpu)
+    }
+    pub async fn start(
+        cfg: Config,
+        home: &Path,
+        progress: impl Fn(&str) -> Result<()>,
+    ) -> Result<Self> {
+        let mut dev = Device::detect();
+        let msc = cfg.model.unified;
+        let dflash = msc && mosaic::speculative(cfg.slots);
+        let start = Instant::now();
+        let ring = mosaic::Ring::new(cfg.ctx, cfg.slots);
+        while let Err(err) = Self::check(&cfg.model, &dev, cfg.ctx, cfg.gpu, cfg.slots) {
+            if crate::native::ENABLED
+                || !msc
+                || dev.sm != "8.6"
+                || dev.vram < ring.min_gpu()
+                || dev.total < ring.min_host()
+                || (dev.gpu_free >= ring.min_gpu() && dev.free >= ring.min_host())
+                || start.elapsed().as_secs() >= 90
+            {
+                return Err(err);
+            }
+            progress(&format!(
+                "Waiting for memory  ·  {:.1} GiB RAM and {:.1} GiB GPU needed",
+                ring.min_host() as f64 / model::GIB as f64,
+                ring.min_gpu() as f64 / model::GIB as f64
+            ))?;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            dev = Device::detect();
+        }
+        if msc && !dflash && !crate::native::ENABLED {
+            progress("Checking Mosaic CUDA runtime")?;
+            mosaic::prepare_runtime()?;
+        }
+        ensure!(
+            model::inspect_with_status(&cfg.model.path, &progress)? == cfg.model,
+            "Model files changed. Reimport the model first."
+        );
+        if msc && !crate::native::ENABLED {
+            let mut steady = 0;
+            let start = Instant::now();
+            let mut prev = mosaic::Pressure::read();
+            loop {
+                ensure!(
+                    !model::too_hot(),
+                    "Storage temperature limit reached. Let the drive cool before retrying."
+                );
+                let warm = !model::ready_to_load();
+                let now = mosaic::Pressure::read();
+                let tight =
+                    mosaic::Ring::available_host(now.available) < ring.host || now.busy(prev);
+                prev = now;
+                steady = if warm || tight { 0 } else { steady + 1 };
+                if steady >= 4 {
+                    dev = Device::detect();
+                    if ring.check(&dev, cfg.ctx).is_ok() {
+                        break;
+                    }
+                    steady = 0;
+                }
+                if start.elapsed().as_secs() >= 90 {
+                    bail!(
+                        "{}",
+                        if warm {
+                            "Let the drive cool before retrying."
+                        } else {
+                            "Memory is still busy. Free some RAM before retrying."
+                        }
+                    );
+                }
+                progress(if warm {
+                    "Files verified · Waiting for the drive to cool"
+                } else if tight || dev.gpu_free < ring.min_gpu() {
+                    "Files verified · Waiting for memory pressure to settle"
+                } else {
+                    "Checking available memory"
+                })?;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+        let mut random = [0u8; 32];
+        getrandom::fill(&mut random).map_err(|_| anyhow::anyhow!("No secure random source"))?;
+        let key = random
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let mut lease = tempfile::NamedTempFile::new()?;
+        writeln!(lease, "{key}")?;
+        let port = std::net::TcpListener::bind("127.0.0.1:0")?
+            .local_addr()?
+            .port();
+        let dir = home
+            .join("runs")
+            .join(format!("{}-{port}", std::process::id()));
+        fs::create_dir_all(dir.parent().unwrap())?;
+        let err = dir.with_extension("log");
+        let local = repo().join(".venv-cu/bin/python");
+        let mut guard = if crate::native::ENABLED {
+            fs::create_dir(&dir)?;
+            let mut native = Command::new(std::env::current_exe()?);
+            native.current_dir(&dir);
+            native
+        } else {
+            let mut guard = Command::new(if local.is_file() {
+                local
+            } else {
+                PathBuf::from("python3")
+            });
+            guard
+                .current_dir(repo())
+                .args([
+                    "scripts/mosaic_local_run.py",
+                    "--profile",
+                    if msc && !ring.compact(&dev) {
+                        "full"
+                    } else {
+                        "smoke"
+                    },
+                    "--seconds",
+                    "3600",
+                    "--run-dir",
+                ])
+                .arg(&dir)
+                .arg("--")
+                .arg(std::env::current_exe()?);
+            guard
+        };
+        guard
+            .arg("--guarded-worker")
+            .arg(lease.path())
+            .arg(std::process::id().to_string())
+            .arg(port.to_string())
+            .arg(cfg.ctx.to_string())
+            .arg(if msc {
+                format!("msc-{}", cfg.slots)
+            } else if cfg.gpu {
+                "gpu".into()
+            } else {
+                "cpu".into()
+            })
+            .arg(&cfg.model.path)
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(if crate::native::ENABLED {
+                dir.join("stderr.log")
+            } else {
+                err
+            })?);
+        progress(if dflash {
+            "Starting Mosaic · Loading DFlash2 and verifier"
+        } else if msc {
+            "Starting Mosaic · Loading expert cache"
+        } else {
+            "Loading under the memory guard"
+        })?;
+        let mut child = guard.spawn()?;
+        let exited = Arc::new(OnceLock::new());
+        let output = dir.clone();
+        let done = exited.clone();
+        std::thread::spawn(move || {
+            let _ = child.wait();
+            let _ = done.set(stop_message(&output));
+        });
+        let mut engine = Self {
+            url: format!("http://127.0.0.1:{port}"),
+            client: local_client()?,
+            key,
+            name: cfg.model.name.clone(),
+            ctx: cfg.ctx,
+            config: Some(cfg.clone()),
+            run_dir: Some(dir.clone()),
+            before_load: Some(dev.clone()),
+            build: String::new(),
+            device: if crate::native::ENABLED && cfg.gpu {
+                format!("Mosaic · {}", crate::native::label())
+            } else if dflash {
+                format!("Mosaic · {} · DFlash2 · Greedy", dev.gpu)
+            } else if msc {
+                format!(
+                    "Mosaic · {} · {}×{} expert cache",
+                    dev.gpu,
+                    mosaic::Ring::new(cfg.ctx, cfg.slots).layers,
+                    cfg.slots
+                )
+            } else if cfg.gpu {
+                format!("{} · {}", dev.gpu, dev.driver)
+            } else {
+                format!("CPU · {}", std::env::consts::ARCH)
+            },
+            _lease: Some(Arc::new(lease)),
+            exited,
+        };
+        let started = Instant::now();
+        let mut seconds = 0;
+        let load_seconds = match (msc, cfg.ctx) {
+            (true, mosaic::LONG) => 600,
+            (true, _) => 240,
+            _ => 120,
+        };
+        while started.elapsed() < Duration::from_secs(load_seconds) {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            if msc && started.elapsed().as_secs() > seconds {
+                seconds = started.elapsed().as_secs();
+                progress(&format!("Loading Mosaic expert cache  ·  {seconds}s"))?;
+            }
+            if let Some(message) = engine.exit_message() {
+                bail!("{message}")
+            }
+            if let Ok(r) = engine
+                .request("/props")
+                .timeout(Duration::from_secs(1))
+                .send()
+                .await
+                && r.status().is_success()
+            {
+                let props: Value = r.json().await?;
+                if cfg.gpu {
+                    let log = fs::read_to_string(dir.join("stderr.log")).unwrap_or_default();
+                    ensure!(
+                        if crate::native::ENABLED {
+                            crate::native::gpu_confirmed(&log, crate::native::label())
+                        } else {
+                            (if dflash {
+                                props["build_info"] == "Mosaic DFlash2"
+                                    && props["greedy"] == true
+                                    && props["context"] == cfg.ctx
+                            } else {
+                                gpu_confirmed(&log)
+                            }) && (!msc || mosaic::Ring::new(cfg.ctx, cfg.slots).confirmed(&log))
+                        },
+                        "GPU placement was not confirmed. Check the worker log in {}.",
+                        dir.display()
+                    );
+                }
+                if cfg.slots == mosaic::PAGED && msc {
+                    let plan: Value = serde_json::from_slice(&fs::read(dir.join("storage.json"))?)?;
+                    ensure!(plan["window"] == cfg.ctx, "Incorrect worker context");
+                    let cache = if plan["resident"].as_bool().context("Missing cache status")? {
+                        "All experts loaded"
+                    } else {
+                        "Disk reads"
+                    };
+                    engine.device = format!("Mosaic · {} · DFlash2 · {cache}", dev.gpu);
+                }
+                engine.build = if msc {
+                    fs::write(dir.join("ready"), [])?;
+                    if crate::native::ENABLED {
+                        format!("MSC Unified · serial {}", crate::native::label())
+                    } else if dflash {
+                        "MSC Unified · DFlash2 CUDA".into()
+                    } else {
+                        "MSC Unified · serial CUDA".into()
+                    }
+                } else {
+                    props["build_info"].as_str().unwrap_or("b13024").to_owned()
+                };
+                return Ok(engine);
+            }
+        }
+        bail!("Model loading timed out. See {}", dir.display())
+    }
+    pub(crate) async fn post(&self, endpoint: &str, body: Value) -> Result<Value> {
+        let mut req = self.request(endpoint).json(&body);
+        if self.ctx == mosaic::LONG && self.config.is_some() {
+            req = req.timeout(Duration::from_secs(3600));
+        }
+        let r = req.send().await?.error_for_status()?;
+        Ok(r.json().await?)
+    }
+    pub async fn compare(&self, progress: impl Fn(&str)) -> Result<Trial> {
+        let config = self
+            .config
+            .clone()
+            .context("A managed model is required to compare token IDs.")?;
+        let mut trial = Trial {
+            reference_ms: [0; 3],
+            candidate_ms: [0; 3],
+            matched: 0,
+            first_difference: None,
+            cache: false,
+            config,
+            device: self.device.clone(),
+            build: self.build.clone(),
+        };
+        for (i, (math, answer)) in [("2 + 2", "4"), ("3 + 4", "7"), ("8 - 5", "3")]
+            .iter()
+            .enumerate()
+        {
+            progress(&format!("Checking answer {} of 3", i + 1));
+            let text = format!("Reply with only the number. What is {math}?");
+            let body = self
+                .post(
+                    "/apply-template",
+                    json!({"messages":[{"role":"user","content":text}]}),
+                )
+                .await?;
+            let prompt = body["prompt"].as_str().context("No prompt template")?;
+            let mut runs = [Value::Null, Value::Null];
+            for k in [i % 2, 1 - i % 2] {
+                // Give both arms an identical warm prefix before timing the request.
+                let warm=self.post("/completion",json!({"prompt":prompt,"temperature":0,"seed":42,"n_predict":1,"cache_prompt":false})).await?;
+                ensure!(
+                    !warm["truncated"].as_bool().unwrap_or(false),
+                    "Probe truncated"
+                );
+                let start = Instant::now();
+                let result=self.post("/completion",json!({"prompt":prompt,"temperature":0,"seed":42,"n_predict":12,"cache_prompt":k==1,"return_tokens":true})).await?;
+                let ms = start.elapsed().as_millis() as u64;
+                if k == 0 {
+                    trial.reference_ms[i] = ms
+                } else {
+                    trial.candidate_ms[i] = ms
+                }
+                ensure!(
+                    result["tokens"].as_array().is_some_and(|x| !x.is_empty())
+                        && result["stop_type"].is_string()
+                        && !result["truncated"].as_bool().unwrap_or(false),
+                    "Worker did not return complete token evidence."
+                );
+                runs[k] = result;
+            }
+            let [a, b] = runs;
+            ensure!(
+                a["content"].as_str().unwrap_or("").trim() == *answer,
+                "Reference missed {math}. No profile saved."
+            );
+            if a["tokens"] == b["tokens"]
+                && a["stop_type"] == b["stop_type"]
+                && a["content"] == b["content"]
+            {
+                trial.matched += 1
+            } else if trial.first_difference.is_none() {
+                trial.first_difference = Some(i + 1)
+            }
+        }
+        trial.cache =
+            trial.matched == 3 && median(trial.candidate_ms) * 10 < median(trial.reference_ms) * 9;
+        Ok(trial)
+    }
+    pub async fn stream(
+        &self,
+        messages: Vec<Value>,
+        cache: bool,
+        tools: Option<Value>,
+        mut emit: impl FnMut(String),
+    ) -> Result<(String, Stats)> {
+        let mut body = json!({"model":self.name,"messages":messages,"temperature":0.2,"max_tokens":512,"stream":true,"stream_options":{"include_usage":true}});
+        if self.dflash() {
+            ensure!(tools.is_none(), "Use Balanced for tool calls.");
+            body["temperature"] = json!(0);
+        }
+        if self.config.as_ref().is_some_and(|c| c.model.unified) {
+            body["chat_template_kwargs"] = json!({"enable_thinking":false});
+            body["cache_prompt"] = json!(false);
+        } else if self.config.is_some() {
+            body["cache_prompt"] = json!(cache);
+        }
+        if let Some(schema) = tools {
+            body["response_format"] = json!({"type":"json_schema","json_schema":{"name":"step","strict":true,"schema":schema}});
+        }
+        let start = Instant::now();
+        let mut stats = Stats::default();
+        let mut request = self.request("/v1/chat/completions").json(&body);
+        if self.config.is_some() && self.ctx == mosaic::LONG {
+            // A fresh long prefill can exceed the default three-minute timeout.
+            request = request.timeout(Duration::from_secs(3600));
+        }
+        let mut r = request.send().await?;
+        if !r.status().is_success() {
+            let status = r.status();
+            let message = r.json::<Value>().await.unwrap_or_default();
+            bail!(
+                "{status} · {}",
+                message["error"]["message"]
+                    .as_str()
+                    .unwrap_or("The local server rejected this request.")
+                    .chars()
+                    .take(400)
+                    .collect::<String>()
+            );
+        }
+        let mut bytes = vec![];
+        let mut out = String::new();
+        let mut finish = None;
+        while let Some(chunk) = r.chunk().await? {
+            bytes.extend_from_slice(&chunk);
+            ensure!(bytes.len() < 1024 * 1024, "Oversized stream frame");
+            while let Some(end) = bytes.iter().position(|&c| c == b'\n') {
+                let line = bytes.drain(..=end).collect::<Vec<_>>();
+                let Some(data) = std::str::from_utf8(&line)?.trim().strip_prefix("data:") else {
+                    continue;
+                };
+                if data.trim() == "[DONE]" {
+                    ensure!(
+                        finish.as_deref() == Some("stop") && !out.trim().is_empty(),
+                        "Incomplete reply ({finish:?}). Continue in the same thread."
+                    );
+                    stats.elapsed_ms = start.elapsed().as_millis() as u64;
+                    return Ok((out, stats));
+                }
+                let item: Value = serde_json::from_str(data)?;
+                ensure!(
+                    item.get("error").is_none(),
+                    "Local server returned a stream error"
+                );
+                if let Some(rate) = item["timings"]["predicted_per_second"]
+                    .as_f64()
+                    .filter(|v| v.is_finite() && *v > 0.)
+                {
+                    stats.decode_tps = Some(rate);
+                }
+                if let Some(n) = item["usage"]["total_tokens"].as_u64() {
+                    stats.total = n;
+                }
+                if let Some(n) = item["usage"]["completion_tokens"].as_u64() {
+                    stats.completion = n;
+                }
+                if let Some(s) = item["choices"][0]["finish_reason"].as_str() {
+                    finish = Some(s.to_string());
+                }
+                if let Some(s) = item["choices"][0]["delta"]["content"].as_str() {
+                    ensure!(out.len() + s.len() <= 1024 * 1024, "Reply too large");
+                    if !s.is_empty() {
+                        stats
+                            .first_ms
+                            .get_or_insert_with(|| start.elapsed().as_millis() as u64);
+                        out.push_str(s);
+                        emit(s.to_string());
+                    }
+                }
+            }
+        }
+        bail!("The local server disconnected before the end of the reply.")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    #[test]
+    fn shared_scratch_only_for_long_paged_verification() {
+        assert_eq!(dflash_worker(8192, mosaic::DFLASH).1, None);
+        assert_eq!(dflash_worker(8192, mosaic::PAGED).1, Some("--paged"));
+        assert_eq!(
+            dflash_worker(mosaic::LONG, mosaic::PAGED).1,
+            Some("--shared")
+        );
+    }
+
+    #[tokio::test]
+    async fn sleeping_releases_the_lease_and_keeps_the_profile() {
+        let lease = tempfile::NamedTempFile::new().unwrap();
+        let path = lease.path().to_owned();
+        let cfg = Config {
+            model: Model {
+                unified: true,
+                ..Model::default()
+            },
+            ctx: 8192,
+            gpu: true,
+            slots: mosaic::BALANCED,
+        };
+        let mut engine = Engine {
+            client: local_client().unwrap(),
+            url: String::new(),
+            key: String::new(),
+            name: String::new(),
+            ctx: cfg.ctx,
+            config: Some(cfg.clone()),
+            run_dir: None,
+            before_load: Some(Device::default()),
+            build: String::new(),
+            device: String::new(),
+            _lease: Some(Arc::new(lease)),
+            exited: Arc::default(),
+        };
+        assert!(!engine.stopped());
+        engine.suspend();
+        assert!(!path.exists());
+        assert!(engine.sleeping() && engine.stopped());
+        assert!(engine.before_load.is_none());
+        assert_eq!(engine.config.as_ref(), Some(&cfg));
+        engine.exited.set("Intentional exit".into()).unwrap();
+        assert_eq!(engine.exit_message(), None);
+        engine.release().await.unwrap();
+    }
+    #[test]
+    fn explains_memory_and_thermal_stops() {
+        let run = tempfile::tempdir().unwrap();
+        let dir = run.path();
+        fs::write(
+            dir.join("stderr.log"),
+            "Error: Storage temperature limit reached.",
+        )
+        .unwrap();
+        assert!(stop_message(dir).contains("temperature"));
+        for why in [
+            "memory_psi_full",
+            "mem_available_below_reserve",
+            "worker_cgroup_swap",
+        ] {
+            fs::write(
+                dir.join("supervisor.json"),
+                json!({"stopped_reason":why}).to_string(),
+            )
+            .unwrap();
+            assert!(stop_message(dir).contains("desktop memory"));
+        }
+    }
+    #[test]
+    fn offload_log_alone_is_not_gpu_evidence() {
+        let label = "load_tensors: offloaded 25/25 layers to GPU";
+        assert!(!gpu_confirmed(label));
+        assert!(!gpu_confirmed(&format!(
+            "{label}\nCUDA0 model buffer size = 0.00 MiB"
+        )));
+        assert!(gpu_confirmed(&format!(
+            "{label}\nCUDA0 model buffer size = 373.73 MiB"
+        )));
+    }
+    fn mock(stream: &'static str) -> u16 {
+        let sock = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = sock.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for body in [r#"{"data":[{"id":"test"}]}"#, stream] {
+                let (mut c, _) = sock.accept().unwrap();
+                let mut req = [0; 4096];
+                let _ = c.read(&mut req).unwrap();
+                write!(
+                    c,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .unwrap();
+                for part in body.as_bytes().chunks(3) {
+                    c.write_all(part).unwrap()
+                }
+            }
+        });
+        port
+    }
+    #[tokio::test]
+    async fn streams_unicode_and_rejects_incomplete_replies() {
+        let port = mock(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"café\"},\"finish_reason\":\"stop\"}],\"timings\":{\"predicted_per_second\":55.25}}\r\n\r\ndata: [DONE]\n\n",
+        );
+        let e = Engine::connect(port).await.unwrap().remove(0);
+        assert_eq!(e.name, "test");
+        let mut got = String::new();
+        let (_, stats) = e
+            .stream(vec![], false, None, |s| got.push_str(&s))
+            .await
+            .unwrap();
+        assert_eq!(got, "café");
+        assert_eq!(stats.decode_tps, Some(55.25));
+        let port = mock("data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n");
+        assert!(
+            Engine::connect(port).await.unwrap()[0]
+                .stream(vec![], false, None, |_| {})
+                .await
+                .is_err()
+        )
+    }
+}

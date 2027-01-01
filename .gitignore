@@ -36,3 +36,10 @@ __pycache__/
 
 # OS
 .DS_Store
+
+# Local Studio binaries, runtime downloads and model libraries
+/studio/target/
+/studio/runtime/
+/studio/mosaic-studio
+/studio/mosaic-studio.exe
+/models/

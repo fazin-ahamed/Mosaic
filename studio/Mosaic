@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ -x "$here/mosaic-studio" ]; then
+    exec "$here/mosaic-studio" "$@"
+fi
+app="$here/target/release/mosaic-studio"
+if [ ! -x "$app" ]; then
+    cargo build --release --locked -j 3 --manifest-path "$here/Cargo.toml" --target-dir "$here/target"
+fi
+exec "$app" "$@"

@@ -1,0 +1,86 @@
+[
+  {
+    "prompt": "A radio station wants to replace its morning news bulletin with a call-in show. Write a memo explaining what it should find out before making that decision.",
+    "limit": 100,
+    "template_hash": "da4247e0721a0e8cacb7fea36ae6d4d7082a48a92120469e709b799c6a228578",
+    "output_hash": "79eaf58783864fb718c5162f7902c976aa68e71e77fcf03ef457a21928a7ed16"
+  },
+  {
+    "prompt": "Explain to a curious teenager how the seasons would change if the Earth's axis were much less tilted. Use an example from a coastal town.",
+    "limit": 100,
+    "template_hash": "801a9feb10d2e5d68b675c646a26216c56f51a1d4f6f2a726dd5faa67f508cad",
+    "output_hash": "5d4d3b31275d836424a92b7c85802170e13b2dff8276cff3618e9957129c9bff"
+  },
+  {
+    "prompt": "Two researchers on a remote island find a weather balloon with a letter attached. Write the opening of a story from the perspective of the person who sent it.",
+    "limit": 100,
+    "template_hash": "c5f80cab7a11e154b4d655d6c5783414a502667422618122b2044558391d9caa",
+    "output_hash": "f11801cb9913e2f939870383d2e5d399d33bb3ed8d53e815a60045e0a5a7b3f0"
+  },
+  {
+    "prompt": "A colleague has to migrate a small library catalogue to a new database while staff continue lending books. Explain how to avoid losing updates and how to check the result.",
+    "limit": 100,
+    "template_hash": "5576587664cb099d21ec8da30acdd7639facee246b83d3a3b3e89d377a03efec",
+    "output_hash": "9e23d131ff944fa3de26059ab5ece49d6686d83275327d0a61e2560f6cdb278f"
+  },
+  {
+    "prompt": "What does this Python program print? Return only the integer.\nx=[4,10,8,2,7]\nprint(sum(x[1::2]))",
+    "limit": 24,
+    "template_hash": "7cac39f0b3031e7d6793d0a06937bb87f2da8eafd2d08cb43ea6af606c593de8",
+    "output_hash": "e3d04eae08a5d1ecb6d7e2f18b690d665ded9f5335d37800caccee4514eeeebb"
+  },
+  {
+    "prompt": "A carton has 6 rows of 7 eggs. Four are cracked. How many are intact? Return only the integer.",
+    "limit": 24,
+    "template_hash": "99f0ac4983a7b6edf8c78b89468143423a91da6b98197e949e6a873972d17cee",
+    "output_hash": "c59d3841132f96b36c6a78f47abc65963afbed6eadacd56bf093462f3ba5d26d"
+  },
+  {
+    "prompt": "Write Python code for a function that returns the first non-repeating character in a string or None. Include an example.",
+    "limit": 100,
+    "template_hash": "4598c542b8f5b54deb0b3908e13495d90ebbe96363d6d1fa8180427e1d50554e",
+    "output_hash": "3b56841df0d37d8333d8146df17d2dc765289618026bc03023e1d1d7397ce95b"
+  },
+  {
+    "prompt": "In a class of 42 students, 26 study art, 24 study music, and 5 study neither. How many study both? Explain your reasoning.",
+    "limit": 100,
+    "template_hash": "43965d394544234c22735723c18bebf4c09b05527f06b45850c1ab936eb0ae50",
+    "output_hash": "4e92085946d58fd3dfcf4d1760c957f92b9fa849738e529c2886b2743b0022ae"
+  },
+  {
+    "prompt": "A town can restore a railway station or add two bus routes. Write a memo explaining which evidence would change your recommendation and how you would collect it.",
+    "limit": 256,
+    "template_hash": "dece6ee4a6c9175fa1e831156c834e2500c394b0a3a65d9f1a4c4c9f26a9017d",
+    "output_hash": "66d282f3c18475e8b16bc92c45ff264232578940bdc47c05dd06aa7b59307ee0"
+  },
+  {
+    "prompt": "Debug a CSV import where a quoted field spans multiple lines and includes escaped quotes. Show a minimal failing input and a robust Python implementation.",
+    "limit": 256,
+    "template_hash": "21f35544fe5843d271956aa511f0e552f4969f1aceedbb2397396cb635395294",
+    "output_hash": "166ba124e4441f73ef16220e48b24f9e97fcd4bce844f7197bd7d7478c39b4dd"
+  },
+  {
+    "prompt": "A clinic has 4 blue and 6 green appointment cards. Two are drawn without replacement. Given at least one is green, derive the probability that both are green, then check it by counting ordered pairs.",
+    "limit": 256,
+    "template_hash": "0421d04754ae76154aa1dde7d65b8dc1a08fc1bcc97b9d0455bbd23121cfb392",
+    "output_hash": "0d529587647270d0970d09eecf8b4c8c8e6b91fc543c2ed0606b668e4aea7cb9"
+  },
+  {
+    "prompt": "Tell a story entirely through handwritten notes passed between two night-shift workers who never meet. Make their disagreement over a broken clock drive the plot.",
+    "limit": 256,
+    "template_hash": "abc55319473fb6377c2bc0608f028faa039b197b284fa6f64bc4ca13a4d3ab61",
+    "output_hash": "c16ccbd952021c3f5372eaa3b8a8df688b020a169a58735d764755e2a00392a0"
+  },
+  {
+    "prompt": "Explain why a metal spoon feels colder than a wooden spoon at the same temperature. Design an experiment to distinguish two plausible explanations.",
+    "limit": 256,
+    "template_hash": "ceeb27fddef63423c7ba36c103b3d986f912cbd1e2bff4fdc7762327f5e56b56",
+    "output_hash": "b15580f1a141bc936db2f1be7eef72dad0bae4340b5c59663b76495d0cd71614"
+  },
+  {
+    "prompt": "Design a week-long menu for a small mountain hut with one burner and no refrigeration. Explain how you would reuse ingredients while keeping the meals varied.",
+    "limit": 256,
+    "template_hash": "1333d4d0543b26b0bfc8cb7d14ba1d288c97563733f3dfc9e80486439a7611f8",
+    "output_hash": "8f1328185905fb1a2bfeb89300470722b89d37473498d2146a18b053b0c5e0da"
+  }
+]

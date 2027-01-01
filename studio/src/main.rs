@@ -1,0 +1,159 @@
+mod app;
+mod assets;
+mod benchmark;
+mod book;
+mod engine;
+mod hub;
+mod model;
+mod mosaic;
+mod native;
+mod tools;
+use anyhow::{Context, Result};
+use serde_json::json;
+
+// A packaged app keeps its runtime next to the executable. Cargo builds
+// launched from target/{debug,release} use the source directory instead.
+fn studio_dir() -> std::path::PathBuf {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+        && dir.join("runtime").is_dir()
+    {
+        return dir.to_owned();
+    }
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn main() -> Result<()> {
+    let args = std::env::args().collect::<Vec<_>>();
+    #[cfg(target_os = "linux")]
+    if args.get(1).map(String::as_str) == Some("--guarded-worker") {
+        return engine::guarded_worker(&args);
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    if args.get(1).map(String::as_str) == Some("--guarded-worker") {
+        return native::worker(&args);
+    }
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    let home = std::path::absolute(
+        std::env::var_os("MOSAIC_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| dirs::data_local_dir().map(|p| p.join("MosaicStudio")))
+            .context("Set MOSAIC_HOME to a writable data folder")?,
+    )?;
+    std::fs::create_dir_all(&home)?;
+    if matches!(
+        args.get(1).map(String::as_str),
+        Some("--inspect" | "--smoke" | "--benchmark" | "--qualify-128k")
+    ) {
+        // The supervised worker starts in the repository root. Resolve paths
+        // against the caller's directory before handing them to the worker.
+        let path = std::path::absolute(args.get(2).context("Choose a GGUF file")?)?;
+        let m = model::inspect(&path, |_, _| Ok(()))?;
+        if args[1] == "--qualify-128k" {
+            anyhow::ensure!(
+                m.unified && native::ENABLED,
+                "Expected a native Unified build."
+            );
+            let input = std::fs::read_to_string(args.get(3).context("Use studio/qualify.py")?)?;
+            let cfg = engine::Config {
+                model: m,
+                ctx: mosaic::LONG,
+                gpu: true,
+                slots: mosaic::BALANCED,
+            };
+            let engine = rt.block_on(engine::Engine::start(cfg, &home, |_| Ok(())))?;
+            return rt.block_on(benchmark::qualify(engine, &input));
+        }
+        println!("{}", serde_json::to_string_pretty(&m)?);
+        if args[1] != "--inspect" {
+            let dflash = args.iter().any(|a| a == "--dflash");
+            let long = args.iter().any(|a| a == "--128k");
+            let paged = (long && !native::ENABLED) || args.iter().any(|a| a == "--paged");
+            anyhow::ensure!(!paged || dflash, "Use --paged or --128k with --dflash.");
+            anyhow::ensure!(
+                !dflash || (m.unified && !args.iter().any(|a| a == "--speed")),
+                "Use --dflash with Qwen4 Unified. Choose either --speed or --dflash."
+            );
+            rt.block_on(smoke(
+                m,
+                &home,
+                args.iter().any(|a| a == "--gpu"),
+                args[1] == "--benchmark",
+                if paged {
+                    mosaic::PAGED
+                } else if dflash {
+                    mosaic::DFLASH
+                } else if args.iter().any(|a| a == "--speed") {
+                    mosaic::SPEED
+                } else {
+                    mosaic::BALANCED
+                },
+                if long { mosaic::LONG } else { 8192 },
+            ))?;
+        }
+        return Ok(());
+    }
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(home.join("library.lock"))?;
+    lock.try_lock().map_err(|e| {
+        anyhow::anyhow!("Cannot open the library for writing. Is Mosaic already running? {e}")
+    })?;
+    let book = book::Book::open(&home)?;
+    app::launch(rt.handle().clone(), home, book, args.get(1).map(Into::into));
+    Ok(())
+}
+
+async fn smoke(
+    model: model::Model,
+    home: &std::path::Path,
+    gpu: bool,
+    benchmark: bool,
+    slots: u64,
+    window: u32,
+) -> Result<()> {
+    let unified = model.unified;
+    anyhow::ensure!(
+        !benchmark || unified,
+        "This benchmark requires Qwen4 35B A3B Unified."
+    );
+    let cfg = engine::Config {
+        model,
+        ctx: if unified { window } else { 4096 },
+        gpu: gpu || unified,
+        slots: if unified { slots } else { 0 },
+    };
+    let engine = engine::Engine::start(cfg, home, |s| {
+        println!("{s}");
+        Ok(())
+    })
+    .await?;
+    if benchmark {
+        return benchmark::run(engine).await;
+    }
+    let cache = if unified {
+        println!("{} · {}", engine.device, engine.build);
+        false
+    } else {
+        let trial = engine.compare(|s| println!("{s}")).await?;
+        println!("{}", serde_json::to_string_pretty(&trial)?);
+        trial.cache
+    };
+    let message = json!({"role":"user","content":"Reply with just the number. What is 6 + 3?"});
+    let (answer, stats) = engine
+        .stream(vec![message], cache, None, |s| print!("{s}"))
+        .await?;
+    println!(
+        " ({} tokens including prompt, {} ms)",
+        stats.total, stats.elapsed_ms
+    );
+    engine.release().await?;
+    anyhow::ensure!(answer.trim() == "9", "Unexpected answer");
+    Ok(())
+}
