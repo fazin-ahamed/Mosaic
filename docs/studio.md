@@ -62,12 +62,14 @@ DFlash2 supports the 8K, 16K, 32K, 64K and 128K setup choices. It uses greedy ch
 
 ### Chat and tool permissions
 
-Use the permissions control beside the model in the composer. Existing Chat and Agent histories appear together. Changing permissions preserves the conversation. Add a project by dropping a folder into the chat or using **Choose project**. Start a new chat for another folder.
+Use the permissions control beside the model in the composer. Switching permissions or sending a tool request keeps the active worker and its decoding profile. Studio tells the model the host operating system and CPU architecture. Existing Chat and Agent histories appear together. Changing permissions preserves the conversation. Add a project by dropping a folder into the chat or using **Choose project**. Start a new chat for another folder.
 
 - **Chat only** disables new tool calls. **Ask first** prompts before a file operation or a supported test.
 - **Read only** permits listing and reading files and using the calculator.
 - **Full access** allows all supported project tools automatically. This includes file replacement and, on Linux, sandboxed Python test discovery. Keep sensitive files out of the chosen folder. The model has no arbitrary shell tool.
 - **Custom rules** lets you choose Off, Ask or Allow for each available tool. The tool list follows the host platform. File edits retain a before-image for undo and check for intervening changes.
+
+If a text reply reaches its limit, the partial text stays in the thread. Type **Continue** for more. An incomplete tool request gets one shorter retry. Studio only runs complete, validated calls.
 
 ### Memory and unloading
 
@@ -78,7 +80,7 @@ Click **Unload** in the title bar to release a local worker. With an external se
 - Linux caps the worker at the smaller of the requested limit and available RAM minus 10 GiB. Auto requests 10 GiB. At 80% of the cap Linux starts reclaiming pages. A 4 GiB cap therefore gives a 3.2 GiB working budget if enough RAM is available. The cap includes file cache and excludes the Studio interface. **Low RAM** maps expert weights on demand and uses the 6 GiB GPU profile. Expect more disk reads. The estimate for mapped weights is a startup minimum.
 - Windows and macOS reserve 2 GiB for the system. A manual limit stops the worker when its sampled resident memory exceeds the setting. The 250 ms sampling interval allows brief overshoots. Dedicated video memory is separate. The native worker chooses layer placement at launch.
 
-On Linux, Studio can slow verification and mapped reads while the drive is hot. The warning offers **Don't slow down again**. Turn pacing back on in **Preferences → Storage**. The emergency cutoff remains active. The Unified idle timeout is 15 minutes. System memory pressure can still release a model sooner.
+On Linux, Studio watches NVMe temperature readings during local use. At 64 °C composite or 82 °C on Sensor 1, it warns you and paces large file checks and mapped reads. Pauses increase as the drive gets hotter. The warning offers **Don't slow down again**. Turn pacing back on in **Preferences → Storage**. The emergency cutoff remains active at 70 °C composite or 85 °C on Sensor 1. The check covers all NVMe drives reporting those sensor labels. Windows and macOS lack this sensor integration. The Unified idle timeout is 15 minutes. System memory pressure can still release a model sooner.
 
 ## Build the native app
 
@@ -113,15 +115,21 @@ Use `--check-dflash` to verify the installed draft offline. Use `--smoke path/to
 
 ## Verification and release packaging
 
-The [native jobs](https://github.com/fazin-ahamed/Mosaic/actions/runs/53191215000) build the UI, run Rust tests, inspect a miniature GGUF and build the Vulkan and Metal workers. The [Windows CUDA job](https://github.com/fazin-ahamed/Mosaic/actions/runs/53190418095) uses the pinned Windows toolkit. Hardware-specific memory use, long-context retrieval and output quality still need testing on physical Mac and Windows GPUs.
+The [native jobs](https://github.com/fazin-ahamed/Mosaic/actions/runs/53201512151) build the UI, run Rust tests, inspect a miniature GGUF and build the Vulkan and Metal workers. The [Windows CUDA job](https://github.com/fazin-ahamed/Mosaic/actions/runs/53190418095) uses the pinned Windows toolkit. Hardware-specific memory use, long-context retrieval and output quality still need testing on physical Mac and Windows GPUs.
 
-The 0.1.1 AppImage ran the Qwen2.5 starter on an RTX 3060. It matched all three cache trials, answered the arithmetic smoke test correctly and released the worker. The worker cgroup peaked at 0.701 GiB with zero swap. The RPM and DEB were installed and removed in isolated roots with dependency checks skipped. Their desktop entries passed validation, and their payloads matched the extracted AppImage. These checks cover startup and packaging. They do not measure sustained throughput.
+On Linux with an RTX 3060, the extracted 0.1.2 AppImage ran the Qwen2.5 0.5B starter with a 4K window. It matched all three cache trials, answered the arithmetic smoke test correctly and released the worker. The worker cgroup peaked at 0.718 GiB with zero worker swap. A separate packaged UI test kept one worker through a chat reply, a calculator call (17 × 23 = 391) and a return to chat. The title-bar Unload button released it. The RPM and DEB were installed and removed in isolated roots with dependency checks skipped. Their desktop entries passed validation, and their payloads matched the extracted AppImage. These checks cover startup and packaging. They do not measure sustained throughput.
+
+On the same RTX 3060, the 0.1.2 AppImage opened the Qwen4 Unified pair with **Low RAM**, an 8K window and a 4 GiB worker cap. Peak cgroup usage was 3.201 GiB with zero worker swap. The largest sampled increase in total GPU memory use over the pre-load reading was 5,331 MiB. Other applications share that counter. The arithmetic request returned 9 in 51.6 seconds after loading, including 49.9 seconds for the 37-token prompt. The drive was warm and pacing was enabled. Two generated tokens are too few to estimate sustained speed.
+
+With the same 8K window and 4 GiB cap, the bundled DFlash2 worker answered 9, matched one frozen Balanced answer and completed a calculator call for 17 × 23 on the same session. Peak worker cgroup use was 3.201 GiB with zero worker swap. The sampled GPU increase reached 7,165 MiB. The 10-token comparison accepted 6 of 9 proposed tokens and the server reported 0.80 decode tokens/s. The 30-token calculator action accepted 18 of 33 and ran at 1.45 decode tokens/s. Pacing was enabled. A prior local build of the same revision stopped during upload due to system-wide swapping. These runs used very short prompts and do not establish output parity or 128K performance.
+
+The [Linux smoke test record](../artifacts/goal_loop/run-20270102-dflash/release-smoke.json) includes successful sessions and interrupted attempts.
 
 The earlier 0.1.0 Linux archive also ran Qwen4 Unified on the RTX 3060. That run used the 8K Balanced profile, peaked at 4.253 GiB of cgroup memory and recorded zero worker swap. Shard verification and a paced cold load took several minutes.
 
 ### Rebuild the downloads
 
-Run [Studio installer](../.github/workflows/installers.yml) with the successful Native Studio run ID and the desired OS. Windows also takes the Native Windows CUDA run ID. The workflow verifies each artifact digest before packaging. The [Mac job](https://github.com/fazin-ahamed/Mosaic/actions/runs/53192979457) mounts the disk image, validates the bundle and runs the Metal worker from the mounted volume. The [Windows job](https://github.com/fazin-ahamed/Mosaic/actions/runs/53194995341) installs the app, checks the Start menu shortcut, starts both workers with `--version` and uninstalls the app.
+Run [Studio installer](../.github/workflows/installers.yml) with the successful Native Studio run ID and the desired OS. Windows also takes the Native Windows CUDA run ID. The workflow verifies each artifact digest before packaging. The [Mac job](https://github.com/fazin-ahamed/Mosaic/actions/runs/53202760392) mounts the disk image, validates the bundle and runs the Metal worker from the mounted volume. The [Windows job](https://github.com/fazin-ahamed/Mosaic/actions/runs/53202763625) installs the app, checks the Start menu shortcut, starts both workers with `--version` and uninstalls the app.
 
 On Linux, place the native Studio ZIP in `inputs/studio-ubuntu-24.04.zip` and the nine files matching [the runtime manifest](../studio/msc-dist.sha256) in `inputs/linux-runtime`. Use a fresh output directory. The packaging script needs desktop-file-utils, rpmbuild, dpkg-deb, mksquashfs and the [x86-64 AppImage type 2 runtime](https://github.com/AppImage/type2-runtime/commit/fedfad51acc2860b2916a1eef32ba4a500ff31ef) built at `fedfad5`. It checks the runtime digest before use.
 
@@ -132,4 +140,4 @@ bash scripts/packaging/linux.sh dist /path/to/runtime-x86_64
 
 The [packager](../scripts/package_studio.py) consumes verified workflow ZIPs and a relocated Linux CUDA runtime. The [relocator](../studio/linux_bundle.py) checks the original manifest, removes machine-specific runtime search paths and prints the new manifest. The Linux worker is a pinned development build. Building that exact CUDA overlay from an empty checkout still requires the matching upstream build tree.
 
-Sandboxed Python test execution requires Linux with bubblewrap and user namespaces. Keep sensitive project files outside any folder you grant to the agent. Uninstalling the executable leaves your model library, drafts and history in the local application-data directory unless you remove them separately.
+Sandboxed Python test execution requires Linux with bubblewrap and user namespaces. Keep sensitive project files outside any folder you attach to a chat. Uninstalling the executable leaves your model library, drafts and history in the local application-data directory unless you remove them separately.

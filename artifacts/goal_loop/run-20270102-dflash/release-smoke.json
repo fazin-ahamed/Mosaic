@@ -1,0 +1,110 @@
+{
+  "version": "0.1.2",
+  "app_commit": "0d84620dfccba05485314f96a7ece7d76d35a189",
+  "host": "Linux x86_64, RTX 3060 12 GiB, 31.1 GiB system RAM",
+  "scope": "Short local smoke tests only. Wall time includes guarded worker startup and shutdown. GPU delta is sampled system-wide relative to admission. The worker memory peak includes charged file cache. No steady-state throughput or quality claim.",
+  "cases": {
+    "starter_appimage": {
+      "model": "Qwen2.5 0.5B Q4_K_M 4K",
+      "exit_code": 0,
+      "stopped_reason": null,
+      "cgroup_memory_peak_bytes": 771371008,
+      "cgroup_swap_peak_bytes": 0,
+      "n_samples": 3,
+      "wall_s": 2.085,
+      "worker_cap_bytes": 5802655744,
+      "sampled_gpu_delta_bytes": 577765376,
+      "arithmetic_answer": 9,
+      "total_tokens": 45,
+      "request_ms": 15,
+      "cache_matches": 3
+    },
+    "studio_chat_to_tools": {
+      "model": "Qwen2.5 0.5B Q4_K_M 4K",
+      "exit_code": 0,
+      "stopped_reason": null,
+      "cgroup_memory_peak_bytes": 916738048,
+      "cgroup_swap_peak_bytes": 0,
+      "n_samples": 48,
+      "wall_s": 47.954,
+      "worker_cap_bytes": 4294967296,
+      "sampled_gpu_delta_bytes": 588251136,
+      "cache_matches": 3,
+      "worker_sessions": 1,
+      "turns": 4,
+      "tool_count": 1,
+      "calculator": "17 * 23 = 391",
+      "os_answer": "Linux"
+    },
+    "low_ram_appimage": {
+      "model": "Qwen4 Unified Low RAM 8K",
+      "exit_code": 0,
+      "stopped_reason": null,
+      "cgroup_memory_peak_bytes": 3436912640,
+      "cgroup_swap_peak_bytes": 0,
+      "n_samples": 99,
+      "wall_s": 99.957,
+      "worker_cap_bytes": 4294967296,
+      "sampled_gpu_delta_bytes": 5589958656,
+      "arithmetic_answer": 9,
+      "total_tokens": 39,
+      "request_ms": 51613,
+      "context_filled": false
+    },
+    "dflash_local": {
+      "model": "Qwen4 Unified DFlash2 8K",
+      "exit_code": 143,
+      "stopped_reason": "system_swapout_rate",
+      "cgroup_memory_peak_bytes": 1285947392,
+      "cgroup_swap_peak_bytes": 0,
+      "n_samples": 20,
+      "wall_s": 18.503,
+      "worker_cap_bytes": 4294967296,
+      "sampled_gpu_delta_bytes": 6888095744
+    },
+    "dflash_appimage": {
+      "model": "Qwen4 Unified DFlash2 8K",
+      "exit_code": 0,
+      "stopped_reason": null,
+      "cgroup_memory_peak_bytes": 3437015040,
+      "cgroup_swap_peak_bytes": 0,
+      "n_samples": 138,
+      "wall_s": 139.583,
+      "worker_cap_bytes": 4294967296,
+      "sampled_gpu_delta_bytes": 7513047040,
+      "arithmetic_answer": 9,
+      "total_tokens": 39,
+      "request_ms": 13722,
+      "verification_probe": {
+        "proposed": 9,
+        "accepted": 6,
+        "matches_balanced": true,
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 48,
+          "prompt_ms": 9408.983,
+          "prompt_per_token_ms": 196.02047916666663,
+          "prompt_per_second": 5.101507782509545,
+          "predicted_n": 10,
+          "predicted_ms": 11301.969,
+          "predicted_per_token_ms": 1255.7743333333333,
+          "predicted_per_second": 0.7963214197455329,
+          "draft_n": 9,
+          "draft_n_accepted": 6
+        },
+        "request_s": 20.711636284
+      },
+      "same_session_calculator": true,
+      "tool_probe": {
+        "result": 391,
+        "proposed": 33,
+        "accepted": 18,
+        "prompt_tokens": 183,
+        "prompt_ms": 44588.69,
+        "predicted_tokens": 30,
+        "predicted_ms": 20061.88,
+        "server_decode_tokens_per_s": 1.45
+      }
+    }
+  }
+}
