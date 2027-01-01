@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import tomllib
+import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -72,6 +73,32 @@ def extract_worker(archive, destination, backend):
     extract(archive, destination, files)
 
 
+def bundle_draft(directory):
+    name = "Qwen4-35B-A3B-DFlash2-Q4_K_M.gguf"
+    revision = "66d7eb473e4a26ce6331e7cf78a2551b439e341a"
+    digest = "a03cca1d7211e663fd032689fe8c128c7d7e8cb47f19632747875fa75cee0cac"
+    url = f"https://huggingface.co/gufo-org/Qwen4-35B-A3B-DFlash2-GGUF/resolve/{revision}/{name}"
+    folder = directory / "runtime/dflash2"
+    folder.mkdir(parents=True)
+    local = STUDIO / "runtime/dflash2" / name
+    output = folder / name
+    checksum = sha256()
+    try:
+        with (local.open("rb") if local.is_file() else urllib.request.urlopen(url, timeout=120)) as src, output.open("xb") as dst:
+            while chunk := src.read(1024 * 1024):
+                if dst.tell() + len(chunk) > 240356608:
+                    raise ValueError("Oversized DFlash2 file")
+                checksum.update(chunk)
+                dst.write(chunk)
+        if checksum.hexdigest() != digest:
+            raise ValueError("Bad DFlash2 checksum")
+    except Exception:
+        output.unlink(missing_ok=True)
+        raise
+    for notice in ("DFlash2-NOTICE.txt", "DFlash2-APACHE-2.0.txt"):
+        shutil.copy(STUDIO / "assets" / notice, folder)
+
+
 def package(platform, inputs, out, llama):
     runner, arch = TARGETS[platform]
     stem = f"Mosaic-Studio-{VERSION}-{platform}-{arch}"
@@ -116,6 +143,7 @@ def package(platform, inputs, out, llama):
                        "metal" if platform == "macos" else "vulkan")
         if platform == "windows":
             extract_worker(inputs / "worker-windows-cuda.zip", workers, "cuda")
+    bundle_draft(directory)
     name = "mosaic-studio" + (".exe" if platform == "windows" else "")
     extract(inputs / f"studio-{runner}.zip", directory, [name])
     if platform == "windows":

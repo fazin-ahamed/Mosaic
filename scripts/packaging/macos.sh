@@ -41,3 +41,6 @@ trap 'hdiutil detach "$mount"; rm -rf "$work"' EXIT
 test "$(readlink "$mount/Applications")" = /Applications
 codesign --verify --deep --strict --verbose=2 "$mount/Mosaic Studio.app"
 "$mount/Mosaic Studio.app/Contents/MacOS/runtime/macos/build-unified-metal/bin/llama-server" --version
+"$mount/Mosaic Studio.app/Contents/MacOS/mosaic-studio" --check-dflash
+"$mount/Mosaic Studio.app/Contents/MacOS/runtime/macos/build-unified-metal/bin/llama-server" --help >"$work/args" 2>&1
+grep -q 'draft-dflash2' "$work/args"

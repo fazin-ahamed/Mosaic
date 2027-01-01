@@ -17,6 +17,11 @@ pub const PAGED: u64 = 149;
 // Separate from the Linux research profiles. This code runs inside each
 // platform's bundled Unified server and never loads the development overlay.
 pub const BUNDLED: u64 = 150;
+// Serial Unified with file-backed CPU experts and the smaller GPU profile.
+pub const LOW_MEMORY: u64 = 151;
+pub fn file_backed(slots: u64) -> bool {
+    matches!(slots, BUNDLED | LOW_MEMORY)
+}
 pub const DRAFT_FILE: &str = "Qwen4-35B-A3B-DFlash2-Q4_K_M.gguf";
 const DRAFT_SHA256: &str = "a03cca1d7211e663fd032689fe8c128c7d7e8cb47f19632747875fa75cee0cac";
 
@@ -121,11 +126,16 @@ impl Ring {
     // speed profile from the serial study. Cap its mirror at longer contexts.
     pub fn new(ctx: u32, slots: u64) -> Self {
         let kv = ContextBytes::for_window(ctx).payload().div_ceil(MIB);
-        if slots == BUNDLED && draft_window(ctx) {
+        if file_backed(slots) && draft_window(ctx) {
             // Keep cold experts file-backed and reserve draft and recurrent scratch
             // before choosing the number of layers to keep on the host.
-            let reserve = draft_bytes(ctx).div_ceil(MIB) + 448;
-            let layers = (BASE + kv + reserve - 8192).div_ceil(206);
+            let reserve = if slots == BUNDLED {
+                draft_bytes(ctx).div_ceil(MIB) + 448
+            } else {
+                320
+            };
+            let budget = if slots == LOW_MEMORY { 6144 } else { 8192 };
+            let layers = (BASE + kv + reserve - budget).div_ceil(206);
             return Self {
                 layers,
                 slots,
@@ -178,7 +188,7 @@ impl Ring {
         }
     }
     pub fn pinned(self) -> u64 {
-        if self.slots == BUNDLED {
+        if file_backed(self.slots) {
             return 0;
         }
         if self.slots == PAGED {
@@ -223,17 +233,17 @@ impl Ring {
         dev.gpu_free.saturating_sub(1920 * MIB).min(8 * GIB)
     }
     pub fn compact(self, dev: &Device) -> bool {
-        self.slots == PAGED && dev.gpu_free < 19 * GIB / 2
+        self.slots == LOW_MEMORY || self.slots == PAGED && dev.gpu_free < 19 * GIB / 2
     }
     pub fn estimated_device(self, dev: &Device) -> u64 {
-        if self.compact(dev) {
+        if self.slots == PAGED && self.compact(dev) {
             5824 * MIB
         } else {
             self.gpu_base + self.kv
         }
     }
     pub fn host_budget(dev: &Device) -> u64 {
-        Self::available_host(dev.free)
+        dev.ram_cap() * 4 / 5
     }
     pub fn estimated_host(self, dev: &Device) -> u64 {
         if self.slots == PAGED {
@@ -249,14 +259,13 @@ impl Ring {
             self.host
         }
     }
-    pub fn available_host(free: u64) -> u64 {
-        // The desktop guard sets MemoryHigh to 80% of its cap.
-        free.saturating_sub(10 * GIB).min(10 * GIB) * 4 / 5
-    }
     pub fn min_host(self) -> u64 {
         10 * GIB + self.host * 5 / 4
     }
     pub fn min_gpu(self) -> u64 {
+        if self.slots == LOW_MEMORY {
+            return self.gpu_base + self.kv + 1920 * MIB;
+        }
         if self.slots == PAGED {
             // 6 GiB supervisor profile, 320 MiB worker margin, 1920 MiB reserve.
             return (5824 + 1920) * MIB;
@@ -420,8 +429,10 @@ pub fn configure(cmd: &mut Command, ring: Ring) {
         .env("MOSAIC_PACKED_POOL", "ring")
         .env("MOSAIC_DIRECT_INDEX", "1")
         .env("MOSAIC_KV", "edges");
-    if ring.slots == BUNDLED {
-        configure_draft(cmd);
+    if file_backed(ring.slots) {
+        if ring.slots == BUNDLED {
+            configure_draft(cmd);
+        }
         cmd.args([
             "--alias",
             "Qwen4-35B-A3B",
@@ -703,6 +714,11 @@ CPU_Mapped model buffer size = 272.81 MiB";
             assert_eq!(ring.pinned(), 0);
             assert!(ring.gpu_base + ring.kv <= 8 * GIB);
             assert!(ring.layers <= 40);
+            let compact = Ring::new(ctx, LOW_MEMORY);
+            assert!(compact.layers <= 40);
+            assert_eq!(compact.pinned(), 0);
+            assert!(compact.gpu_base + compact.kv <= 6 * GIB);
+            assert!(compact.host < Ring::new(ctx, BALANCED).host);
         }
     }
 

@@ -786,6 +786,11 @@ impl Studio {
                     ),
             )
             .child(trail)
+            .when_some(self.engine.as_ref().filter(|e| !e.stopped()), |d, e| {
+                let action = if e.config.is_some() { "Unload" } else { "Disconnect" };
+                d.child(p.btn("header-unload", "x", action, false, cx, Studio::unload)
+                    .flex_none().h(px(36.)))
+            })
             .child(device.child(ico("chevrons-up-down", 14., p.muted)))
             .when(matches!(self.page, Page::Chat(i) if slim || !self.book.threads[i].turns.is_empty()), |d| {
                 d.child(p.icon("new-thread", "square-pen", cx, |s, w, cx| {
@@ -1265,10 +1270,7 @@ impl Studio {
                         let mut options = setup::segment_group(p);
                         let forced = native::override_backend().ok().flatten();
                         let hint = if let Some(backend) = forced {
-                            format!(
-                                "{} selected by MOSAIC_BACKEND.",
-                                backend.label()
-                            )
+                            format!("{} selected by MOSAIC_BACKEND.", backend.label())
                         } else {
                             for choice in [
                                 WindowsBackend::Auto,
@@ -1303,9 +1305,7 @@ impl Studio {
                             row()
                                 .p_4()
                                 .child(p.pair("GPU backend", hint))
-                                .when(forced.is_none(), |r| {
-                                    r.child(options)
-                                }),
+                                .when(forced.is_none(), |r| r.child(options)),
                         )
                     })
                     .child(p.divider())
@@ -1436,22 +1436,7 @@ impl Studio {
                 };
                 d.child(
                     p.card()
-                        .child(p.item("unload", "x", title, hint, cx, |s, w, cx| {
-                            if s.busy() {
-                                s.notice = "Finish pending work before unloading the model.".into()
-                            } else if let Some(e) = s.engine.take() {
-                                s.task(
-                                    "Unloading model",
-                                    None,
-                                    move |_| async move {
-                                        e.release().await?;
-                                        Ok(Event::Unloaded)
-                                    },
-                                    w,
-                                    cx,
-                                );
-                            }
-                        })),
+                        .child(p.item("unload", "x", title, hint, cx, Studio::unload)),
                 )
             })
     }

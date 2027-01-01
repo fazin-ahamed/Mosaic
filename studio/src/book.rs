@@ -14,6 +14,8 @@ use std::{
 #[derive(Default, Serialize, Deserialize)]
 pub struct Book {
     #[serde(default)]
+    pub ram_limit_gib: u32,
+    #[serde(default)]
     pub windows_backend: crate::native::WindowsBackend,
     pub models: Vec<Model>,
     pub threads: Vec<Thread>,

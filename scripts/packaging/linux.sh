@@ -7,6 +7,7 @@ cd "$(dirname "$0")/../.."
 version=$(python3 -c 'import tomllib; print(tomllib.load(open("studio/Cargo.toml","rb"))["package"]["version"])')
 stem=Mosaic-Studio-$version-linux-x86_64
 payload="$out/staging/$stem/Mosaic Studio"
+"$payload/studio/mosaic-studio" --check-dflash
 (cd "$payload/studio/runtime/linux-sm86-dist" && sha256sum --check --quiet -) < studio/msc-dist.sha256
 # AppImage/type2-runtime fedfad5. Verify the runtime before making it executable.
 echo "617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46  $runtime" | sha256sum -c -

@@ -35,6 +35,7 @@ pub struct Model {
 }
 #[derive(Clone, Default, Debug)]
 pub struct Device {
+    pub ram_limit_gib: u32,
     pub backend: crate::native::WindowsBackend,
     pub total: u64,
     pub free: u64,
@@ -45,6 +46,19 @@ pub struct Device {
     pub sm: String,
 }
 impl Device {
+    pub fn with_limit(mut self, limit: u32) -> Self {
+        self.ram_limit_gib = limit;
+        self
+    }
+    pub fn ram_cap(&self) -> u64 {
+        let requested = match self.ram_limit_gib {
+            0 if crate::native::ENABLED => u64::MAX,
+            0 => 10 * GIB,
+            n => u64::from(n) * GIB,
+        };
+        let reserve = if crate::native::ENABLED { 2 } else { 10 };
+        requested.min(self.free.saturating_sub(reserve * GIB))
+    }
     pub fn detect() -> Self {
         Self::detect_for(Default::default())
     }
@@ -100,16 +114,15 @@ impl Device {
     pub fn budget(&self, gpu: bool) -> u64 {
         if crate::native::ENABLED {
             return if gpu && self.vram > 0 {
-                self.gpu_free
+                self.gpu_free.saturating_sub(2 * GIB)
             } else {
-                self.free
-            }
-            .saturating_sub(2 * GIB);
+                self.ram_cap()
+            };
         }
         if gpu {
             self.gpu_free.saturating_sub(GIB * 3 / 2).min(6 * GIB)
         } else {
-            self.free.saturating_sub(10 * GIB).min(10 * GIB) * 4 / 5
+            self.ram_cap() * 4 / 5
         }
     }
 }
@@ -649,6 +662,29 @@ mod tests {
         }
     }
     #[test]
+    fn ram_limit_keeps_system_headroom_and_does_not_change_installed_ram() {
+        let d = Device {
+            total: 32 * GIB,
+            free: 14 * GIB,
+            ..Device::default()
+        };
+        let capped = d.clone().with_limit(3);
+        assert_eq!(capped.total, d.total);
+        assert_eq!(capped.ram_cap(), 3 * GIB);
+        if crate::native::ENABLED {
+            assert_eq!(capped.budget(false), 3 * GIB);
+            assert_eq!(d.with_limit(24).ram_cap(), 12 * GIB);
+        } else {
+            assert_eq!(capped.budget(false), 3 * GIB * 4 / 5);
+            assert_eq!(d.with_limit(16).ram_cap(), 4 * GIB);
+            let screen = Device {
+                free: 13 * GIB + GIB / 2,
+                ..Device::default()
+            };
+            assert_eq!(screen.budget(false), 28 * GIB / 10);
+        }
+    }
+    #[test]
     fn admission_keeps_headroom() {
         let dev = Device {
             free: 15 * GIB,
@@ -658,7 +694,10 @@ mod tests {
         if crate::native::ENABLED {
             assert_eq!(dev.budget(false), 13 * GIB);
             assert_eq!(dev.budget(true), 13 * GIB);
-            let discrete = Device { vram: 12 * GIB, ..dev };
+            let discrete = Device {
+                vram: 12 * GIB,
+                ..dev
+            };
             assert_eq!(discrete.budget(true), 8 * GIB);
             assert_eq!(Device::default().budget(true), 0);
             return;

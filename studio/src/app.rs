@@ -347,11 +347,13 @@ impl Studio {
     }
     // Do not count the worker we are about to replace against its own budget.
     // Engine::start takes a fresh device reading after the previous lease ends.
-    fn setup_device(&self) -> &Device {
+    fn setup_device(&self) -> Device {
         self.engine
             .as_ref()
             .and_then(|e| e.before_load.as_ref())
             .unwrap_or(&self.device)
+            .clone()
+            .with_limit(self.book.ram_limit_gib)
     }
     fn preferred_gpu(&self, m: &Model) -> bool {
         m.unified
@@ -869,6 +871,22 @@ impl Studio {
             self.thread(false, true, w, cx)
         }
     }
+    fn unload(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.busy() {
+            self.notice = "Finish pending work before unloading the model.".into()
+        } else if let Some(e) = self.engine.take() {
+            self.task(
+                "Unloading model",
+                None,
+                move |_| async move {
+                    e.release().await?;
+                    Ok(Event::Unloaded)
+                },
+                w,
+                cx,
+            );
+        }
+    }
     fn start(&mut self, i: usize, mode: Load, w: &mut Window, cx: &mut Context<Self>) {
         if cfg!(windows) && self.device.backend == WindowsBackend::Auto {
             self.notice = "Checking available GPU backends. Try again in a moment.".into();
@@ -879,6 +897,7 @@ impl Studio {
             return;
         }
         let cfg = Config {
+            ram_limit_gib: self.book.ram_limit_gib,
             backend: self.device.backend,
             model: self.book.models[i].clone(),
             ctx: self.ctx,
@@ -895,10 +914,10 @@ impl Studio {
             self.activate(self.engine.clone().unwrap(), w, cx);
             return;
         }
-        if !cfg.model.unified
+        if (!cfg.model.unified || cfg.ram_limit_gib != 0)
             && let Err(e) = Engine::check(
                 &cfg.model,
-                self.setup_device(),
+                &self.setup_device(),
                 self.ctx,
                 self.gpu,
                 cfg.slots,

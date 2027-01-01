@@ -308,6 +308,7 @@ fn command(
     } else {
         ensure!(matches!(mode, "gpu" | "cpu"), "Invalid worker profile");
         cmd.args(["-ngl", if mode == "gpu" { "999" } else { "0" }]);
+        cmd.args(["-b", "256", "-ub", "64"]);
     }
     Ok(cmd)
 }
@@ -325,6 +326,10 @@ pub fn worker(args: &[String]) -> Result<()> {
         lease.is_file() && sys.process(parent).is_some()
     };
     ensure!(alive(&mut sys), "Expired session");
+    // Read before spawning. The child command strips Studio's environment.
+    let limit = std::env::var("MOSAIC_RAM_LIMIT_GIB")
+        .unwrap_or_else(|_| "0".into())
+        .parse::<u32>()?;
     let mut child = command(
         Path::new(&args[7]),
         lease,
@@ -348,6 +353,9 @@ pub fn worker(args: &[String]) -> Result<()> {
         sys.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
         if let Some(proc) = sys.process(pid) {
             peak = peak.max(proc.memory());
+            if limit > 0 && proc.memory() > u64::from(limit) * GIB {
+                break Some("worker_ram_limit".to_owned());
+            }
         }
         low = if sys.available_memory() < 2 * GIB {
             low + 1

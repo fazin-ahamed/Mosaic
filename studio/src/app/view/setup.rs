@@ -132,7 +132,7 @@ impl Studio {
     pub(in crate::app) fn plan(&self, i: usize) -> Plan {
         Plan::new(
             &self.book.models[i],
-            self.setup_device(),
+            &self.setup_device(),
             self.ctx,
             self.gpu,
             self.goal,
@@ -143,7 +143,7 @@ impl Studio {
         let plan = self.plan(i);
         let over = plan.ram.over() || plan.gpu.is_some_and(Bank::over);
         let missing = !crate::native::ENABLED && m.unified && self.device.sm != "8.6";
-        let issue = Engine::check(m, self.setup_device(), self.ctx, self.gpu, plan.slots).err();
+        let issue = Engine::check(m, &self.setup_device(), self.ctx, self.gpu, plan.slots).err();
         let loaded = self
             .engine
             .as_ref()
@@ -151,6 +151,7 @@ impl Studio {
             .and_then(|e| e.config.as_ref())
             .is_some_and(|c| {
                 c.backend == self.device.backend
+                    && c.ram_limit_gib == self.book.ram_limit_gib
                     && c.model == *m
                     && c.ctx == self.ctx
                     && c.gpu == self.gpu
@@ -175,7 +176,7 @@ impl Studio {
             let missing = if m.unified && !crate::native::ENABLED {
                 let ring = crate::mosaic::Ring::new(self.ctx, plan.slots);
                 if kind == "RAM" {
-                    ring.min_host().saturating_sub(self.setup_device().free)
+                    bank.need() - bank.budget
                 } else {
                     ring.min_gpu().saturating_sub(self.setup_device().gpu_free)
                 }
@@ -197,12 +198,8 @@ impl Studio {
             )
         } else {
             (
-                if m.unified {
-                    "Fits in memory"
-                } else {
-                    "Fits this device"
-                },
-                format!("Estimated memory use at {}K context.", self.ctx / 1024),
+                "Within budget",
+                format!("{}K context  ·  Estimate / worker budget", self.ctx / 1024),
             )
         };
         let warn = over || missing || issue.is_some();
@@ -225,16 +222,28 @@ impl Studio {
             )
             .child(txt(copy, 13., pale).mt(px(7.)));
         if let Some(bank) = plan.gpu {
-            info = info.child(meter("GPU memory", "cpu", bank, 0x7fadff, pale));
+            info = info.child(meter("GPU budget", "cpu", bank, 0x7fadff, pale));
         }
         info = info.child(meter(
-            "System RAM",
+            "RAM budget",
             "memory-stick",
             plan.ram,
             0x52d9de,
             pale,
         ));
-        let mut key = row().mt(px(20.)).gap_4();
+        info = info.child(
+            txt(
+                format!(
+                    "{:.1} GiB installed  ·  {:.1} GiB available",
+                    self.device.total as f64 / GIB as f64,
+                    self.device.free as f64 / GIB as f64,
+                ),
+                12.,
+                pale,
+            )
+            .mt(px(9.)),
+        );
+        let mut key = row().mt(px(14.)).gap_4();
         for (label, shade) in [
             (
                 "Model",
@@ -369,8 +378,8 @@ impl Studio {
             (Goal::Speed, "Speed", "zap"),
             (
                 Goal::Desktop,
-                if can_draft {
-                    "Desktop"
+                if m.unified {
+                    "Low RAM"
                 } else {
                     "Keep apps open"
                 },
@@ -380,9 +389,7 @@ impl Studio {
         ] {
             if (crate::native::ENABLED && m.unified && !matches!(g, Goal::Balanced | Goal::DFlash))
                 || (g == Goal::DFlash && !can_draft)
-                || (m.unified
-                    && self.ctx == crate::mosaic::LONG
-                    && matches!(g, Goal::Speed | Goal::Desktop))
+                || (m.unified && self.ctx == crate::mosaic::LONG && g == Goal::Speed)
             {
                 continue;
             }
@@ -414,7 +421,7 @@ impl Studio {
             Goal::Speed if m.unified => "Larger cache · Uses more RAM",
             Goal::Balanced => "Speed and headroom",
             Goal::Speed => "Prefer GPU placement",
-            Goal::Desktop if m.unified => "Smaller GPU cache",
+            Goal::Desktop if m.unified => "6 GiB GPU budget · More disk reads",
             Goal::Desktop => "Leave more VRAM free",
             Goal::DFlash if paged => "Greedy chat · Auto cache",
             Goal::DFlash => "Experimental · Greedy chat",
@@ -430,6 +437,70 @@ impl Studio {
         } else {
             "CPU · Standard"
         };
+        let dev = self.setup_device();
+        let cap = self.book.ram_limit_gib;
+        let max = (dev.total / GIB)
+            .saturating_sub(if crate::native::ENABLED { 2 } else { 10 })
+            .max(2) as u32;
+        let start = if cap == 0 {
+            dev.ram_cap().div_ceil(GIB) as u32
+        } else {
+            cap
+        }
+        .clamp(2, max);
+        let update = |value: u32| {
+            move |s: &mut Studio, _: &mut Window, _: &mut Context<Studio>| {
+                s.book.ram_limit_gib = value;
+                s.update_placement();
+                s.save();
+            }
+        };
+        let limit = segment_group(p)
+            .child(choice(p, "ram-auto", "Auto", "", cap == 0, cx, update(0)).w(px(64.)))
+            .child(
+                choice(
+                    p,
+                    "ram-less",
+                    "−",
+                    "",
+                    false,
+                    cx,
+                    update(start.saturating_sub(1).max(2)),
+                )
+                .w(px(36.)),
+            )
+            .child(
+                choice(
+                    p,
+                    "ram-value",
+                    format!("{start} GiB"),
+                    "",
+                    cap != 0,
+                    cx,
+                    update(start),
+                )
+                .w(px(76.)),
+            )
+            .child(
+                choice(
+                    p,
+                    "ram-more",
+                    "+",
+                    "",
+                    false,
+                    cx,
+                    update((start + 1).min(max)),
+                )
+                .w(px(36.)),
+            );
+        let hint = if crate::native::ENABLED {
+            "On next load · Checks worker RAM every 250 ms".to_owned()
+        } else {
+            format!(
+                "On next load · {:.1} GiB cap now · 80% working budget",
+                dev.ram_cap() as f64 / GIB as f64
+            )
+        };
         let mut controls = p
             .card()
             .child(setting(
@@ -442,6 +513,10 @@ impl Studio {
             .child(p.divider())
             .child(setting(p, "Optimize for", goal_hint, priorities, stack))
             .child(p.divider())
+            .child(setting(p, "Worker RAM limit", hint, limit, stack))
+            .child(p.divider())
+            .when(m.unified && self.goal == Goal::Desktop, |d| d.child(txt("Experts load from disk on demand. This frees RAM for other apps and can slow down replies.",13.,p.sub).line_height(px(20.)).px_4().py_3()).child(p.divider()))
+            .when(!m.unified, |d| d.child(txt("This model uses standard GGUF decoding. The bundled DFlash2 draft needs Qwen4 35B A3B Unified.",13.,p.sub).line_height(px(20.)).px_4().py_3()).child(p.divider()))
             .when(paged, |d|d.child(txt("Mosaic keeps all experts loaded when memory allows. If the chat header says “Disk reads”, some weights are loaded on demand and replies can be slower.",13.,p.sub).line_height(px(20.)).px_4().pt_3()))
             .when(drafting, |d| d.child(txt("The model checks up to three draft tokens at a time. Answers can differ from Balanced. Agent switches back to Balanced for tools.",13.,p.sub).line_height(px(20.)).px_4().py_3()).child(p.divider()))
             .child(
@@ -474,6 +549,9 @@ impl Studio {
             if drafting {
                 details=details.child(bold(format!("Mosaic {} · DFlash2 · {}K",self.device.backend.label(),self.ctx/1024),14.,p.fg))
                     .child(txt("Each step uses the full target vocabulary and all eight selected experts. Sampling and prompt caching are off.",13.,p.sub));
+            } else if m.unified && self.goal == Goal::Desktop {
+                details=details.child(bold("Mosaic CUDA · Low RAM",14.,p.fg))
+                    .child(txt("The CPU reads mapped experts as needed. No expert bank is pinned in system RAM.",13.,p.sub));
             } else if m.unified && crate::native::ENABLED {
                 details=details.child(bold(format!("Mosaic · {}",self.device.backend.label()),14.,p.fg))
                     .child(txt("The native worker maps the original files and reads lookup rows on demand. Drafting is off.",13.,p.sub));
@@ -510,7 +588,7 @@ impl Studio {
             .child(controls);
         if let Err(error) = Engine::check(
             m,
-            self.setup_device(),
+            &self.setup_device(),
             self.ctx,
             self.gpu,
             self.plan(i).slots,
@@ -528,7 +606,7 @@ impl Studio {
         let m = &self.book.models[i];
         let ok = Engine::check(
             m,
-            self.setup_device(),
+            &self.setup_device(),
             self.ctx,
             self.gpu,
             self.plan(i).slots,
@@ -536,6 +614,7 @@ impl Studio {
         .is_ok();
         let saved = self.book.trials.iter().any(|t| {
             t.config.backend == self.device.backend
+                && t.config.ram_limit_gib == self.book.ram_limit_gib
                 && t.config.model == *m
                 && t.config.ctx == self.ctx
                 && t.config.gpu == self.gpu
@@ -567,7 +646,14 @@ impl Studio {
             ));
         }
         let unified = m.unified;
-        let title = if m.unified || saved {
+        let title = if self.engine.as_ref().is_some_and(|e| {
+            !e.stopped()
+                && e.config
+                    .as_ref()
+                    .is_some_and(|c| c.model == *m && c.ram_limit_gib != self.book.ram_limit_gib)
+        }) {
+            "Reload & chat"
+        } else if m.unified || saved {
             "Open chat"
         } else if ok {
             "Mosaicify & chat"
@@ -680,7 +766,11 @@ impl Studio {
             (
                 map::RAM,
                 "Cyan is system RAM",
-                "The host budget accounts for the rest of the desktop.",
+                if crate::native::ENABLED {
+                    "Auto reserves 2 GiB for the system. A manual limit stops the worker when its sampled resident memory exceeds the limit."
+                } else {
+                    "Studio leaves 10 GiB available for the desktop. The bar shows 80% of the effective worker cap, where Linux starts reclaiming pages. Auto caps the worker at 10 GiB."
+                },
             ),
             (map::CONTEXT, "Pale tiles show context", context.as_str()),
             (
@@ -711,6 +801,8 @@ impl Studio {
         }
         let detail = if m.unified && plan.slots == crate::mosaic::BUNDLED {
             "The estimate includes the DFlash2 draft model. Unified checks each proposal before it appears in chat. Mapped weights can use more memory as you chat.".into()
+        } else if m.unified && plan.slots == crate::mosaic::LOW_MEMORY {
+            "The worker maps cold experts directly from your files and uses the 6 GiB GPU budget. The RAM estimate is the launch minimum. Linux may keep additional pages in cache up to your cap.".into()
         } else if m.unified && crate::native::ENABLED {
             "This is the minimum to start. The resident part of the mapped model can grow as you chat. Mosaic stops the worker if available memory stays below 2 GiB.".into()
         } else if m.unified && plan.slots == crate::mosaic::PAGED {

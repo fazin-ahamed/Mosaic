@@ -89,9 +89,13 @@ jobs:
           if ($result.ExitCode -or !(Test-Path "$path\Mosaic Studio.exe")) { throw "Installation failed" }
           if (!(Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Mosaic Studio.lnk")) { throw "Shortcut missing" }
           if (!(Test-Path "$env:SystemRoot\System32\vulkan-1.dll")) { choco install vulkan-sdk -y --no-progress }
+          $check = Start-Process -FilePath "$path\Mosaic Studio.exe" -ArgumentList '--check-dflash' -Wait -PassThru
+          if ($check.ExitCode) { throw "Installed DFlash2 verification failed" }
           foreach ($backend in 'vulkan','cuda') {
             & "$path\runtime\windows\build-unified-$backend\bin\llama-server.exe" --version
             if ($LASTEXITCODE) { throw "$backend did not launch" }
+            $help = & "$path\runtime\windows\build-unified-$backend\bin\llama-server.exe" --help 2>&1 | Out-String
+            if ($LASTEXITCODE -or $help -notmatch 'draft-dflash2') { throw "$backend missing DFlash2" }
           }
           $uninstall = Start-Process -FilePath "$path\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
           if ($uninstall.ExitCode -or (Test-Path "$path\Mosaic Studio.exe")) { throw "Uninstall failed" }

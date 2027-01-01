@@ -67,6 +67,7 @@ fn main() -> Result<()> {
             );
             let input = std::fs::read_to_string(args.get(3).context("Use studio/qualify.py")?)?;
             let cfg = engine::Config {
+                ram_limit_gib: 0,
                 backend,
                 model: m,
                 ctx: mosaic::LONG,
@@ -80,6 +81,26 @@ fn main() -> Result<()> {
         if args[1] != "--inspect" {
             let dflash = args.iter().any(|a| a == "--dflash");
             let long = args.iter().any(|a| a == "--128k");
+            let low_ram = args.iter().any(|a| a == "--low-ram");
+            let ram_limit_gib = args
+                .iter()
+                .position(|a| a == "--ram-gib")
+                .map(|i| {
+                    args.get(i + 1)
+                        .context("Supply a RAM limit in GiB")?
+                        .parse::<u32>()
+                        .context("Expected whole GiB")
+                })
+                .transpose()?
+                .unwrap_or(0);
+            anyhow::ensure!(
+                !low_ram
+                    || (cfg!(target_os = "linux")
+                        && m.unified
+                        && !dflash
+                        && !args.iter().any(|a| a == "--speed")),
+                "Use --low-ram with Linux Unified alone."
+            );
             let paged = args.iter().any(|a| a == "--paged");
             let research = paged || args.iter().any(|a| a == "--research");
             let bundled = dflash && !research;
@@ -97,7 +118,9 @@ fn main() -> Result<()> {
                 &home,
                 args.iter().any(|a| a == "--gpu"),
                 args[1] == "--benchmark",
-                if bundled {
+                if low_ram {
+                    mosaic::LOW_MEMORY
+                } else if bundled {
                     mosaic::BUNDLED
                 } else if paged || (long && dflash) {
                     mosaic::PAGED
@@ -109,6 +132,7 @@ fn main() -> Result<()> {
                     mosaic::BALANCED
                 },
                 if long { mosaic::LONG } else { 8192 },
+                ram_limit_gib,
             ))?;
         }
         return Ok(());
@@ -134,6 +158,7 @@ async fn smoke(
     benchmark: bool,
     slots: u64,
     window: u32,
+    ram_limit_gib: u32,
 ) -> Result<()> {
     let unified = model.unified;
     anyhow::ensure!(
@@ -141,6 +166,7 @@ async fn smoke(
         "This benchmark requires Qwen4 35B A3B Unified."
     );
     let cfg = engine::Config {
+        ram_limit_gib,
         backend: native::override_backend()?.unwrap_or_default(),
         model,
         ctx: if unified { window } else { 4096 },

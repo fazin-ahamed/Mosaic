@@ -109,7 +109,7 @@ impl Plan {
             Goal::DFlash => crate::mosaic::BALANCED,
             Goal::Speed => crate::mosaic::SPEED,
             Goal::Balanced => crate::mosaic::BALANCED,
-            Goal::Desktop => 16,
+            Goal::Desktop => crate::mosaic::LOW_MEMORY,
         };
         Self::placement(dev, Ring::new(ctx, target))
     }
@@ -146,7 +146,7 @@ mod tests {
         };
         let plans =
             [Goal::Speed, Goal::Balanced, Goal::Desktop].map(|g| Plan::unified(&dev, 8192, g));
-        assert_eq!(plans.map(|p| p.slots), [83, 19, 16]);
+        assert_eq!(plans.map(|p| p.slots), [83, 19, crate::mosaic::LOW_MEMORY]);
         assert_eq!(
             Plan::unified(&dev, 8192, Goal::DFlash).slots,
             crate::mosaic::DFLASH
@@ -166,7 +166,7 @@ mod tests {
             assert!(!plan.ram.over() && !plan.gpu.unwrap().over());
         }
         assert!(plans[2].ram.need() <= plans[1].ram.need());
-        for goal in [Goal::Speed, Goal::Balanced, Goal::Desktop] {
+        for goal in [Goal::Speed, Goal::Balanced] {
             let plan = Plan::unified(&dev, crate::mosaic::LONG, goal);
             assert_eq!(plan.slots, 19);
             assert!(!plan.gpu.unwrap().over() && !plan.ram.over());

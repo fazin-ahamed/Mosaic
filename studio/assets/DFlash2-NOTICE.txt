@@ -1,0 +1,14 @@
+Qwen4-35B-A3B-DFlash2-Q4_K_M.gguf
+
+Mosaic Studio distributes the unmodified Q4_K_M draft model published by
+gufo-org under the Apache License 2.0. See DFlash2-APACHE-2.0.txt.
+
+Original model by RadixArk
+https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2
+
+Quantized GGUF by gufo-org
+https://huggingface.co/gufo-org/Qwen4-35B-A3B-DFlash2-GGUF/tree/66d7eb473e4a26ce6331e7cf78a2551b439e341a
+SHA-256 a03cca1d7211e663fd032689fe8c128c7d7e8cb47f19632747875fa75cee0cac
+
+This draft model proposes tokens for Qwen4 35B A3B Unified. You supply
+the separate target weights that verify the proposals.

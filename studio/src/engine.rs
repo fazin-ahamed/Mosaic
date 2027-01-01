@@ -18,6 +18,8 @@ use std::{
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Config {
     #[serde(default)]
+    pub ram_limit_gib: u32,
+    #[serde(default)]
     pub backend: crate::native::WindowsBackend,
     pub model: Model,
     pub ctx: u32,
@@ -181,7 +183,7 @@ pub fn guarded_worker(args: &[String]) -> Result<()> {
         let ring = mosaic::Ring::new(ctx, slots);
         ensure!(
             parts.len() == 2
-                && ((16..=mosaic::SPEED).contains(&slots) || slots == mosaic::BUNDLED)
+                && ((16..=mosaic::SPEED).contains(&slots) || mosaic::file_backed(slots))
                 && slots == ring.slots,
             "Invalid Mosaic placement"
         );
@@ -206,6 +208,7 @@ pub fn guarded_worker(args: &[String]) -> Result<()> {
         } else {
             cmd.args(["-ngl", "999", "--device", "CUDA0"]);
         }
+        cmd.args(["-b", "256", "-ub", "64"]);
         cmd
     };
     cmd.args([
@@ -308,6 +311,7 @@ fn stop_message(dir: &Path) -> String {
     let record = serde_json::from_str::<Value>(&record).unwrap_or_default();
     if let Some(why) = record["stopped_reason"].as_str() {
         return match why {
+            "worker_ram_limit" => "The worker reached your RAM limit. Increase it in model setup or use a smaller model.".into(),
             "system_swapout_rate" | "system_swap_growth" | "memory_psi_full"
             | "mem_available_below_reserve" | "worker_cgroup_swap"
             | "worker_rss_over_envelope" | "host_mem_available_below_policy_floor" =>
@@ -435,6 +439,27 @@ impl Engine {
         Ok(engines)
     }
     pub fn check(model: &Model, dev: &Device, ctx: u32, gpu: bool, slots: u64) -> Result<()> {
+        if dev.ram_limit_gib != 0 {
+            let need = if model.unified && !crate::native::ENABLED {
+                mosaic::Ring::new(ctx, slots).host * 5 / 4
+            } else if model.unified {
+                crate::native::launch_floor(ctx)
+                    + if slots == mosaic::BUNDLED {
+                        mosaic::draft_bytes(ctx)
+                    } else {
+                        0
+                    }
+            } else if gpu && dev.vram > 0 {
+                model.bytes
+            } else {
+                model.estimate(ctx)
+            };
+            ensure!(
+                need <= u64::from(dev.ram_limit_gib) * model::GIB,
+                "Raise the worker RAM limit to at least {} GiB or choose a smaller configuration.",
+                need.div_ceil(model::GIB)
+            );
+        }
         if crate::native::ENABLED {
             return crate::native::check(model, dev, ctx, gpu, slots);
         }
@@ -445,7 +470,9 @@ impl Engine {
         if model.unified {
             let plan = mosaic::Ring::new(ctx, slots);
             ensure!(
-                gpu && ((16..=mosaic::SPEED).contains(&slots) || mosaic::speculative(slots))
+                gpu && ((16..=mosaic::SPEED).contains(&slots)
+                    || mosaic::speculative(slots)
+                    || slots == mosaic::LOW_MEMORY)
                     && plan.slots == slots
                     && ctx <= model.limit,
                 "Invalid Mosaic cache profile"
@@ -478,7 +505,7 @@ impl Engine {
         home: &Path,
         progress: impl Fn(&str) -> Result<()>,
     ) -> Result<Self> {
-        let mut dev = Device::detect_for(cfg.backend);
+        let mut dev = Device::detect_for(cfg.backend).with_limit(cfg.ram_limit_gib);
         cfg.backend = dev.backend;
         let msc = cfg.model.unified;
         let dflash = msc && mosaic::speculative(cfg.slots);
@@ -502,7 +529,7 @@ impl Engine {
                 ring.min_gpu() as f64 / model::GIB as f64
             ))?;
             tokio::time::sleep(Duration::from_secs(2)).await;
-            dev = Device::detect();
+            dev = Device::detect().with_limit(cfg.ram_limit_gib);
         }
         if bundled {
             progress("Checking bundled DFlash2 model")?;
@@ -530,12 +557,12 @@ impl Engine {
                 );
                 let warm = !model::ready_to_load();
                 let now = mosaic::Pressure::read();
-                let tight =
-                    mosaic::Ring::available_host(now.available) < ring.host || now.busy(prev);
+                dev.free = now.available;
+                let tight = mosaic::Ring::host_budget(&dev) < ring.host || now.busy(prev);
                 prev = now;
                 steady = if warm || tight { 0 } else { steady + 1 };
                 if steady >= 4 {
-                    dev = Device::detect();
+                    dev = Device::detect().with_limit(cfg.ram_limit_gib);
                     if ring.check(&dev, cfg.ctx).is_ok() {
                         break;
                     }
@@ -582,6 +609,7 @@ impl Engine {
             fs::create_dir(&dir)?;
             let mut native = Command::new(std::env::current_exe()?);
             native.current_dir(&dir);
+            native.env("MOSAIC_RAM_LIMIT_GIB", cfg.ram_limit_gib.to_string());
             if cfg!(windows) {
                 native.env("MOSAIC_BACKEND", dev.backend.label().to_ascii_lowercase());
             }
@@ -596,6 +624,13 @@ impl Engine {
                 .current_dir(repo())
                 .args([
                     "scripts/mosaic_local_run.py",
+                    "--host-cap-gib",
+                    &if cfg.ram_limit_gib == 0 {
+                        10
+                    } else {
+                        cfg.ram_limit_gib
+                    }
+                    .to_string(),
                     "--profile",
                     if msc && !ring.compact(&dev) {
                         "full"
@@ -658,6 +693,8 @@ impl Engine {
             build: String::new(),
             device: if bundled {
                 format!("Mosaic · {} · DFlash2 · Greedy", dev.backend.label())
+            } else if msc && cfg.slots == mosaic::LOW_MEMORY {
+                format!("Mosaic · {} · Low memory", dev.gpu)
             } else if crate::native::ENABLED && cfg.gpu {
                 format!("Mosaic · {}", dev.backend.label())
             } else if dflash {
@@ -711,7 +748,7 @@ impl Engine {
                         );
                     }
                     ensure!(
-                        if bundled {
+                        if msc && mosaic::file_backed(cfg.slots) {
                             // Only the target's placement counts. The draft loads second.
                             crate::native::gpu_confirmed(
                                 log.split("DFlash extract_layers").next().unwrap_or(""),
@@ -955,6 +992,7 @@ mod tests {
         let lease = tempfile::NamedTempFile::new().unwrap();
         let path = lease.path().to_owned();
         let cfg = Config {
+            ram_limit_gib: 0,
             backend: Default::default(),
             model: Model {
                 unified: true,
