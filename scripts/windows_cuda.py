@@ -12,6 +12,7 @@ from zipfile import ZipFile
 BASE = "https://developer.download.nvidia.com/compute/cuda/redist/"
 # windows-x86_64 entries in NVIDIA's redistrib_12.9.1.json.
 PACKAGES = {
+    "cuda_nvml_dev": ("12.9.79", "1894b70c5487a739c740929263fa3fbca80e53790647abc02b74eac024b97be8"),
     "cuda_nvcc": ("12.9.86", "227b109663b5e57d2718bcabb24a4ba0d9d4e52d958e327dc476f7c28691be85"),
     "cuda_cccl": ("12.9.27", "17aaa7c6b8f94a417d8f3261780b7e34b9cbdfab7513bce86768623b06aa28b5"),
     "cuda_cudart": ("12.9.79", "179e9c43b0735ffe67207b3da556eb5a0c50f3047961882b7657d3b822d34ef8"),
