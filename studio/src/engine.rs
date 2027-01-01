@@ -264,21 +264,16 @@ pub fn guarded_worker(args: &[String]) -> Result<()> {
         if !loading {
             // A file-backed expert bank can fault in many pages on the first
             // prompt. Pace hot bursts before they trip the hard thermal stop.
-            if mapped && !model::ready_to_load() {
+            if mapped && let Some(delay) = model::storage_pause() {
                 let pid = Pid::from_child(&child);
                 if kill_process(pid, Signal::STOP).is_ok() {
                     let start = Instant::now();
-                    let delay = if model::storage_at_limit(67000, 83000) {
-                        1800
-                    } else {
-                        120
-                    };
                     while lease.exists()
                         && parent.exists()
                         && !model::too_hot()
                         && model::pace_storage()
                         && model::storage_at_limit(62000, 81000)
-                        && start.elapsed() < Duration::from_millis(delay)
+                        && start.elapsed() < delay
                     {
                         std::thread::sleep(Duration::from_millis(40));
                     }
@@ -294,18 +289,12 @@ pub fn guarded_worker(args: &[String]) -> Result<()> {
         }
         // Pace host registration and upload only. Sweep clean model pages
         // throughout the load, including while CUDA is allocating buffers.
-        let warm = !model::ready_to_load();
+        let heat = model::storage_pause().unwrap_or_default();
         let slow = previous.slow_upload(ctx);
         let pid = Pid::from_child(&child);
         std::thread::sleep(Duration::from_millis(if slow { 12 } else { 50 }));
         if !ready.exists() && kill_process(pid, Signal::STOP).is_ok() {
-            let delay = if slow {
-                1300
-            } else if warm {
-                820
-            } else {
-                550
-            };
+            let delay = Duration::from_millis(if slow { 1300 } else { 550 }) + heat;
             let paused = Instant::now();
             loop {
                 for f in &parts {
@@ -314,7 +303,7 @@ pub fn guarded_worker(args: &[String]) -> Result<()> {
                 if ready.exists() || !lease.exists() || !parent.exists() || model::too_hot() {
                     break;
                 }
-                if paused.elapsed() >= Duration::from_millis(delay) {
+                if paused.elapsed() >= delay {
                     // Defer the next first-touch burst if the desktop is
                     // reclaiming pages. The external guard keeps running.
                     let now = mosaic::Pressure::read();
@@ -753,7 +742,7 @@ impl Engine {
         let mut seconds = 0;
         let load_seconds = match (msc, cfg.ctx) {
             (true, mosaic::LONG) => 600,
-            (true, _) => 240,
+            (true, _) => 600,
             _ => 120,
         };
         while started.elapsed() < Duration::from_secs(load_seconds) {

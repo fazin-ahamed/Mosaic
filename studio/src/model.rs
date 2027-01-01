@@ -316,18 +316,16 @@ pub fn digest_file(file: &mut File, mut progress: impl FnMut(u64) -> Result<()>)
     let mut chunks = 0;
     let large = file.metadata()?.len() >= GIB;
     loop {
-        if chunks % 128 == 0 {
+        if chunks % 64 == 0 {
             // Pace large sequential reads before the hard thermal stop.
-            if large && !ready_to_load() && !too_hot() {
+            if large && let Some(delay) = storage_pause() {
                 // Some drives idle above the early threshold. Let each
                 // chunk make progress while staying below the hard limit.
                 progress(0)?;
-                let ms = if storage_at_limit(67000, 83000) {
-                    1250
-                } else {
-                    180
-                };
-                std::thread::sleep(std::time::Duration::from_millis(ms));
+                let start = std::time::Instant::now();
+                while start.elapsed() < delay && pace_storage() && !too_hot() {
+                    std::thread::sleep(std::time::Duration::from_millis(60));
+                }
             }
             ensure!(
                 !too_hot(),
@@ -582,6 +580,22 @@ pub fn too_hot() -> bool {
 // The same early threshold drives the warning, verification and GPU upload.
 pub fn ready_to_load() -> bool {
     !pace_storage() || !storage_at_limit(64000, 82000)
+}
+
+// Increase the pause per read burst as thermal headroom shrinks. The
+// supervisor and large-file verifier can both respond to a live opt-out.
+pub fn storage_pause() -> Option<std::time::Duration> {
+    if ready_to_load() {
+        return None;
+    }
+    let ms = if storage_at_limit(68000, 84000) {
+        5000
+    } else if storage_at_limit(66000, 83000) {
+        1250
+    } else {
+        180
+    };
+    Some(std::time::Duration::from_millis(ms))
 }
 
 // The UI and the guarded worker share this per-library preference. Never
