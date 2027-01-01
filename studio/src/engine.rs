@@ -17,6 +17,8 @@ use std::{
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Config {
+    #[serde(default)]
+    pub backend: crate::native::WindowsBackend,
     pub model: Model,
     pub ctx: u32,
     pub gpu: bool,
@@ -460,11 +462,12 @@ impl Engine {
         model.check(dev, ctx, gpu)
     }
     pub async fn start(
-        cfg: Config,
+        mut cfg: Config,
         home: &Path,
         progress: impl Fn(&str) -> Result<()>,
     ) -> Result<Self> {
-        let mut dev = Device::detect();
+        let mut dev = Device::detect_for(cfg.backend);
+        cfg.backend = dev.backend;
         let msc = cfg.model.unified;
         let dflash = msc && mosaic::speculative(cfg.slots);
         let start = Instant::now();
@@ -559,6 +562,9 @@ impl Engine {
             fs::create_dir(&dir)?;
             let mut native = Command::new(std::env::current_exe()?);
             native.current_dir(&dir);
+            if cfg!(windows) {
+                native.env("MOSAIC_BACKEND", dev.backend.label().to_ascii_lowercase());
+            }
             native
         } else {
             let mut guard = Command::new(if local.is_file() {
@@ -631,7 +637,7 @@ impl Engine {
             before_load: Some(dev.clone()),
             build: String::new(),
             device: if crate::native::ENABLED && cfg.gpu {
-                format!("Mosaic · {}", crate::native::label())
+                format!("Mosaic · {}", dev.backend.label())
             } else if dflash {
                 format!("Mosaic · {} · DFlash2 · Greedy", dev.gpu)
             } else if msc {
@@ -677,7 +683,7 @@ impl Engine {
                     let log = fs::read_to_string(dir.join("stderr.log")).unwrap_or_default();
                     ensure!(
                         if crate::native::ENABLED {
-                            crate::native::gpu_confirmed(&log, crate::native::label())
+                            crate::native::gpu_confirmed(&log, dev.backend.label())
                         } else {
                             (if dflash {
                                 props["build_info"] == "Mosaic DFlash2"
@@ -704,7 +710,7 @@ impl Engine {
                 engine.build = if msc {
                     fs::write(dir.join("ready"), [])?;
                     if crate::native::ENABLED {
-                        format!("MSC Unified · serial {}", crate::native::label())
+                        format!("MSC Unified · serial {}", dev.backend.label())
                     } else if dflash {
                         "MSC Unified · DFlash2 CUDA".into()
                     } else {
@@ -912,6 +918,7 @@ mod tests {
         let lease = tempfile::NamedTempFile::new().unwrap();
         let path = lease.path().to_owned();
         let cfg = Config {
+            backend: Default::default(),
             model: Model {
                 unified: true,
                 ..Model::default()

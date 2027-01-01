@@ -24,6 +24,7 @@ fn studio_dir() -> std::path::PathBuf {
 }
 
 fn main() -> Result<()> {
+    let backend = native::override_backend()?.unwrap_or_default();
     let args = std::env::args().collect::<Vec<_>>();
     #[cfg(target_os = "linux")]
     if args.get(1).map(String::as_str) == Some("--guarded-worker") {
@@ -59,6 +60,7 @@ fn main() -> Result<()> {
             );
             let input = std::fs::read_to_string(args.get(3).context("Use studio/qualify.py")?)?;
             let cfg = engine::Config {
+                backend,
                 model: m,
                 ctx: mosaic::LONG,
                 gpu: true,
@@ -125,6 +127,7 @@ async fn smoke(
         "This benchmark requires Qwen4 35B A3B Unified."
     );
     let cfg = engine::Config {
+        backend: native::override_backend()?.unwrap_or_default(),
         model,
         ctx: if unified { window } else { 4096 },
         gpu: gpu || unified,

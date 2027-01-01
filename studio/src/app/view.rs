@@ -1261,6 +1261,53 @@ impl Studio {
                             .child(p.pair("Theme", "Switch the workspace colors."))
                             .child(mode),
                     )
+                    .when(cfg!(windows), |card| {
+                        let mut options = setup::segment_group(p);
+                        let forced = native::override_backend().ok().flatten();
+                        let hint = if let Some(backend) = forced {
+                            format!(
+                                "{} selected by MOSAIC_BACKEND.",
+                                backend.label()
+                            )
+                        } else {
+                            for choice in [
+                                WindowsBackend::Auto,
+                                WindowsBackend::Cuda,
+                                WindowsBackend::Vulkan,
+                            ] {
+                                options = options.child(
+                                    setup::choice(
+                                        p,
+                                        format!("backend-{}", choice.label()),
+                                        choice.label(),
+                                        "",
+                                        self.book.windows_backend == choice,
+                                        cx,
+                                        move |s, _, cx| s.choose_backend(choice, cx),
+                                    )
+                                    .w(px(72.)),
+                                );
+                            }
+                            match self.device.backend {
+                                WindowsBackend::Auto => "Checking GPU support…".into(),
+                                WindowsBackend::Cuda if self.device.gpu.is_empty() => {
+                                    "CUDA unavailable. Try Vulkan or check your driver.".into()
+                                }
+                                active if self.book.windows_backend == WindowsBackend::Auto => {
+                                    format!("Auto selected {} for this computer.", active.label())
+                                }
+                                active => format!("Use {} for local models.", active.label()),
+                            }
+                        };
+                        card.child(p.divider()).child(
+                            row()
+                                .p_4()
+                                .child(p.pair("GPU backend", hint))
+                                .when(forced.is_none(), |r| {
+                                    r.child(options)
+                                }),
+                        )
+                    })
                     .child(p.divider())
                     .child(
                         row()

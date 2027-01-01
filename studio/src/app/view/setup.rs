@@ -150,7 +150,8 @@ impl Studio {
             .filter(|e| !e.stopped())
             .and_then(|e| e.config.as_ref())
             .is_some_and(|c| {
-                c.model == *m && c.ctx == self.ctx && c.gpu == self.gpu && c.slots == plan.slots
+                c.backend == self.device.backend && c.model == *m && c.ctx == self.ctx
+                    && c.gpu == self.gpu && c.slots == plan.slots
             });
         let (headline, copy) = if loaded {
             (
@@ -418,7 +419,7 @@ impl Studio {
             Goal::DFlash => "Experimental · Greedy chat",
         };
         let engine = if crate::native::ENABLED && self.gpu {
-            crate::native::label()
+            self.device.backend.label()
         } else if drafting {
             "Mosaic · DFlash2"
         } else if m.unified {
@@ -473,7 +474,7 @@ impl Studio {
                 details=details.child(bold(format!("Mosaic CUDA · DFlash2 · {}K",self.ctx/1024),14.,p.fg))
                     .child(txt("Each step uses the full target vocabulary and all eight selected experts. Sampling and prompt caching are off.",13.,p.sub));
             } else if m.unified && crate::native::ENABLED {
-                details=details.child(bold(format!("Mosaic · {}",crate::native::label()),14.,p.fg))
+                details=details.child(bold(format!("Mosaic · {}",self.device.backend.label()),14.,p.fg))
                     .child(txt("The native worker maps the original files and reads lookup rows on demand. Drafting is off.",13.,p.sub));
             } else if m.unified {
                 let slots = self.plan(i).slots;
@@ -482,7 +483,7 @@ impl Studio {
                     .child(txt("Mosaic keeps frequently used experts on the GPU and reads lookup rows as needed. Drafting is off.",13.,p.sub));
             } else {
                 let mut mode = segment_group(p);
-                for (gpu, label) in [(false, "CPU"), (true, crate::native::label())] {
+                for (gpu, label) in [(false, "CPU"), (true, self.device.backend.label())] {
                     if gpu && self.device.gpu.is_empty() {
                         continue;
                     }
@@ -534,7 +535,8 @@ impl Studio {
         .is_ok();
         let saved =
             self.book.trials.iter().any(|t| {
-                t.config.model == *m && t.config.ctx == self.ctx && t.config.gpu == self.gpu
+                t.config.backend == self.device.backend && t.config.model == *m
+                    && t.config.ctx == self.ctx && t.config.gpu == self.gpu
             });
         let note = if compact {
             "0 B to download"

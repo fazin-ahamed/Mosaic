@@ -27,6 +27,23 @@ assert native.select("Darwin",None,False)=="metal"
 assert native.select("Darwin","metal-direct",False)=="metal-direct"
 assert native.select("Windows",None,False)=="vulkan"
 assert native.select("Windows",None,True)=="cuda"
+assert native.select("Windows","Auto",False)=="vulkan"
+assert native.select("Windows","CUDA",False)=="cuda"
+assert native.select("Windows","vulkan",True)=="vulkan"
+with tempfile.TemporaryDirectory(dir=os.environ["H2_OUTPUT_DIR"]) as directory:
+    root=Path(directory)
+    vulkan=portable.binary(root,"vulkan")
+    vulkan.parent.mkdir(parents=True)
+    vulkan.touch()
+    with patch.object(native.win_cuda,"setup",side_effect=native.win_cuda.CompatibilityError("unsupported nvcc")), \
+         patch.object(portable,"launch_env",side_effect=lambda server,backend,env:env):
+        assert native.prepare("Windows",root,"auto")["MOSAIC_BACKEND"]=="vulkan"
+        cuda=portable.binary(root,"cuda")
+        cuda.parent.mkdir(parents=True)
+        cuda.touch()
+        assert "MOSAIC_BACKEND" not in native.prepare("Windows",root,None)
+        assert native.prepare("Windows",root,"cuda")["MOSAIC_BACKEND"]=="cuda"
+        assert native.prepare("Windows",root,"vulkan")["MOSAIC_BACKEND"]=="vulkan"
 assert native.select("Windows","hip",True)=="hip"
 for bad in ("cuda","vulkan","../metal"):
     try:native.select("Darwin",bad,False)

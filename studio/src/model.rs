@@ -35,6 +35,7 @@ pub struct Model {
 }
 #[derive(Clone, Default, Debug)]
 pub struct Device {
+    pub backend: crate::native::WindowsBackend,
     pub total: u64,
     pub free: u64,
     pub gpu: String,
@@ -45,18 +46,35 @@ pub struct Device {
 }
 impl Device {
     pub fn detect() -> Self {
+        Self::detect_for(Default::default())
+    }
+    pub fn detect_for(request: crate::native::WindowsBackend) -> Self {
         let mut sys = sysinfo::System::new();
         sys.refresh_memory();
         let mut dev = Self {
+            backend: request.resolve(),
             total: sys.total_memory(),
             free: sys.available_memory(),
             ..Default::default()
         };
-        if crate::native::ENABLED && crate::native::label() != "CUDA" {
-            dev.gpu = crate::native::label().into();
-            return dev;
+        if crate::native::ENABLED {
+            if dev.backend == crate::native::WindowsBackend::Cuda
+                && !crate::native::cuda_available()
+            {
+                return dev;
+            }
+            dev.gpu = dev.backend.label().into();
+            if dev.gpu != "CUDA" {
+                return dev;
+            }
         }
-        if let Ok(out) = Command::new("nvidia-smi")
+        let mut smi = Command::new("nvidia-smi");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            smi.creation_flags(0x08000000);
+        }
+        if let Ok(out) = smi
             .args([
                 "--query-gpu=name,memory.free,memory.total,driver_version,compute_cap",
                 "--format=csv,noheader,nounits",

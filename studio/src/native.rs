@@ -11,27 +11,130 @@ use std::path::PathBuf;
 
 pub const ENABLED: bool = cfg!(any(windows, target_os = "macos"));
 
-pub fn label() -> &'static str {
-    match (
-        std::env::consts::OS,
-        std::env::var("MOSAIC_BACKEND").as_deref(),
-    ) {
-        ("macos", Ok("metal-direct")) => "Metal-direct",
-        ("macos", _) => "Metal",
-        ("windows", Ok("hip")) => "HIP",
-        ("windows", Ok("vulkan")) => "Vulkan",
-        ("windows", Err(_)) => "Vulkan",
-        _ => "CUDA",
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowsBackend {
+    #[default]
+    Auto,
+    Cuda,
+    Vulkan,
+    Hip,
+}
+
+impl WindowsBackend {
+    fn parse(value: &str) -> Result<Self> {
+        Ok(match value.trim().to_ascii_lowercase().as_str() {
+            "auto" => Self::Auto,
+            "cuda" => Self::Cuda,
+            "vulkan" => Self::Vulkan,
+            "hip" => Self::Hip,
+            _ => anyhow::bail!("Use auto, cuda, vulkan or hip for MOSAIC_BACKEND."),
+        })
+    }
+
+    pub fn label(self) -> &'static str {
+        match std::env::consts::OS {
+            "windows" => match self {
+                Self::Auto => "Auto",
+                Self::Cuda => "CUDA",
+                Self::Vulkan => "Vulkan",
+                Self::Hip => "HIP",
+            },
+            "macos" if std::env::var("MOSAIC_BACKEND").as_deref() == Ok("metal-direct") => {
+                "Metal-direct"
+            }
+            "macos" => "Metal",
+            _ => "CUDA",
+        }
+    }
+
+    fn choose(self, cuda: impl FnOnce() -> bool) -> Self {
+        match self {
+            Self::Auto if cuda() => Self::Cuda,
+            Self::Auto => Self::Vulkan,
+            explicit => explicit,
+        }
+    }
+
+    pub fn resolve(self) -> Self {
+        if cfg!(windows) {
+            self.choose(cuda_available)
+        } else {
+            Self::Auto
+        }
     }
 }
 
-fn server() -> PathBuf {
+pub fn override_backend() -> Result<Option<WindowsBackend>> {
+    if !cfg!(windows) {
+        return Ok(None);
+    }
+    std::env::var_os("MOSAIC_BACKEND")
+        .map(|s| WindowsBackend::parse(&s.to_string_lossy()))
+        .transpose()
+}
+
+fn server(backend: &str) -> PathBuf {
     crate::studio_dir()
         .join("runtime")
         .join(std::env::consts::OS)
-        .join(format!("build-unified-{}", label().to_ascii_lowercase()))
+        .join(format!("build-unified-{}", backend.to_ascii_lowercase()))
         .join("bin")
         .join(format!("llama-server{}", std::env::consts::EXE_SUFFIX))
+}
+
+fn lists_cuda(output: &str) -> bool {
+    output.lines().any(|line| {
+        line.trim_start()
+            .strip_prefix("CUDA")
+            .and_then(|s| s.split_once(':'))
+            .is_some_and(|(id, name)| id.parse::<u32>().is_ok() && !name.trim().is_empty())
+    })
+}
+
+// Check the actual packaged DLLs and driver together, once, off the UI thread.
+pub fn cuda_available() -> bool {
+    static DEVICE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *DEVICE.get_or_init(|| probe_cuda().unwrap_or(false))
+}
+
+fn probe_cuda() -> std::io::Result<bool> {
+    use std::{
+        io::{Read, Seek},
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+    let mut output = tempfile::tempfile()?;
+    let mut cmd = Command::new(server("CUDA"));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    let mut child = cmd
+        .arg("--list-devices")
+        .stdin(Stdio::null())
+        .stdout(output.try_clone()?)
+        .stderr(Stdio::null())
+        .spawn()?;
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            if !status.success() {
+                return Ok(false);
+            }
+            output.rewind()?;
+            let mut data = Vec::new();
+            output.take(65536).read_to_end(&mut data)?;
+            return Ok(lists_cuda(&String::from_utf8_lossy(&data)));
+        }
+        if start.elapsed() >= Duration::from_secs(15) {
+            let _ = child.kill();
+            child.wait()?;
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 // Demand-paged weights. This is a launch floor, not a bound on resident pages.
@@ -41,9 +144,13 @@ pub fn launch_floor(ctx: u32) -> u64 {
 
 pub fn check(m: &Model, dev: &Device, ctx: u32, gpu: bool, slots: u64) -> Result<()> {
     ensure!(
-        ENABLED && server().is_file(),
-        "Open the native Mosaic launcher to build the {} worker.",
-        label()
+        ENABLED && server(dev.backend.label()).is_file(),
+        "Missing {} worker. Extract the full Studio archive or build the worker.",
+        dev.backend.label()
+    );
+    ensure!(
+        !gpu || dev.backend != WindowsBackend::Cuda || !dev.gpu.is_empty(),
+        "CUDA could not find a GPU. Check the NVIDIA driver or choose Vulkan in Preferences."
     );
     ensure!((1..=m.limit).contains(&ctx), "Unsupported context window");
     let need = if m.unified {
@@ -101,7 +208,8 @@ fn command(
     ctx: u32,
     mode: &str,
 ) -> Result<std::process::Command> {
-    let mut cmd = std::process::Command::new(server());
+    let backend = override_backend()?.unwrap_or_default().resolve().label();
+    let mut cmd = std::process::Command::new(server(backend));
     for key in std::env::vars_os().map(|(k, _)| k) {
         if ["GGML_", "MSC_", "MOSAIC_", "QWEN4_", "LLAMA_ARG_"]
             .iter()
@@ -181,7 +289,7 @@ fn command(
                 "--fit-target",
                 "2048",
             ]);
-        if label() == "Metal-direct" {
+        if backend == "Metal-direct" {
             cmd.env("MOSAIC_PLE_AHEAD", "1");
         }
     } else {
@@ -245,7 +353,7 @@ pub fn worker(args: &[String]) -> Result<()> {
     fs::write(
         "supervisor.json",
         serde_json::to_vec(&serde_json::json!({
-            "stopped_reason":stopped,"sampled_rss_bytes":peak,"backend":label()
+            "stopped_reason":stopped,"sampled_rss_bytes":peak,"backend":override_backend()?.unwrap_or_default().resolve().label()
         }))?,
     )?;
     Ok(())
@@ -254,6 +362,30 @@ pub fn worker(args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn windows_auto_requires_a_real_device_and_respects_manual_picks() {
+        use WindowsBackend::*;
+        for response in [
+            "Available devices:\n  (none)",
+            "CPU: Host",
+            "CUDA error: no device",
+            "Vulkan0: GPU",
+        ] {
+            assert_eq!(Auto.choose(|| lists_cuda(response)), Vulkan);
+        }
+        assert_eq!(
+            Auto.choose(|| lists_cuda("Available devices:\r\n  CUDA0: GTX 1060 (6144 MiB)\r\n")),
+            Cuda
+        );
+        for (name, value) in [("CUDA", Cuda), ("vulkan", Vulkan), ("hip", Hip)] {
+            assert_eq!(
+                WindowsBackend::parse(name).unwrap().choose(|| panic!()),
+                value
+            );
+        }
+        assert!(WindowsBackend::parse("cdua").is_err());
+        assert_ne!(server("CUDA"), server("Vulkan"));
+    }
     #[test]
     fn evidence_requires_device_memory_and_layer_offload() {
         for (label, id) in [

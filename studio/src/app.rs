@@ -3,6 +3,7 @@ use crate::{
     engine::{Config, Engine, Stats, Trial},
     hub::{self, Download},
     model::{self, Device, Model},
+    native::{self, WindowsBackend},
     tools::{self, Policy, Step},
 };
 use anyhow::{Context as _, Result, ensure};
@@ -368,11 +369,46 @@ impl Studio {
             self.gpu = self.preferred_gpu(&self.book.models[i]);
         }
     }
+    fn preferred_backend(&self) -> WindowsBackend {
+        native::override_backend()
+            .ok()
+            .flatten()
+            .unwrap_or(self.book.windows_backend)
+    }
+    fn choose_backend(&mut self, backend: WindowsBackend, cx: &mut Context<Self>) {
+        if self.book.windows_backend == backend {
+            return;
+        }
+        if self.busy()
+            || self
+                .engine
+                .as_ref()
+                .is_some_and(|e| e.config.is_some() && !e.stopped())
+        {
+            self.notice =
+                "Finish pending work and unload the model in Devices before switching.".into();
+            return;
+        }
+        if self.engine.as_ref().is_some_and(|e| e.config.is_some()) {
+            self.engine = None;
+        }
+        self.notice.clear();
+        self.book.windows_backend = backend;
+        self.device = Device::default();
+        self.save();
+        self.refresh(cx);
+    }
     fn refresh(&self, cx: &mut Context<Self>) {
-        let task = cx.background_executor().spawn(async { Device::detect() });
+        let pref = self.preferred_backend();
+        let task = cx
+            .background_executor()
+            .spawn(async move { Device::detect_for(pref) });
         cx.spawn(async move |weak, cx| {
             let d = task.await;
             let _ = weak.update(cx, |s, cx| {
+                if s.preferred_backend() != pref {
+                    return;
+                }
                 s.device = d;
                 s.update_placement();
                 cx.notify()
@@ -457,7 +493,12 @@ impl Studio {
         {
             self.selected = Some(i);
             let m = &self.book.models[i];
-            let last = self.book.trials.iter().rev().find(|t| t.config.model == *m);
+            let last = self
+                .book
+                .trials
+                .iter()
+                .rev()
+                .find(|t| t.config.model == *m && t.config.backend == self.device.backend);
             self.ctx = last.map_or((if m.unified { 8192 } else { 4096 }).min(m.limit), |t| {
                 t.config.ctx
             });
@@ -829,11 +870,16 @@ impl Studio {
         }
     }
     fn start(&mut self, i: usize, mode: Load, w: &mut Window, cx: &mut Context<Self>) {
+        if cfg!(windows) && self.device.backend == WindowsBackend::Auto {
+            self.notice = "Checking available GPU backends. Try again in a moment.".into();
+            return;
+        }
         if self.busy() {
             self.notice = "Finish pending turns before changing the model.".into();
             return;
         }
         let cfg = Config {
+            backend: self.device.backend,
             model: self.book.models[i].clone(),
             ctx: self.ctx,
             gpu: self.gpu,
