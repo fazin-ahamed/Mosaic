@@ -84,12 +84,31 @@ fn repo() -> PathBuf {
     crate::studio_dir().parent().unwrap().to_owned()
 }
 fn server() -> PathBuf {
-    repo().join("research/qwen4-35b-a3b/runtime-b13024/llama-b13024/llama-server")
+    let standard = repo().join("research/qwen4-35b-a3b/runtime-b13024/llama-b13024/llama-server");
+    if standard.is_file() {
+        standard
+    } else {
+        mosaic::runtime().join("llama-server")
+    }
+}
+
+pub fn has_draft_worker(ctx: u32) -> bool {
+    let (path, _) = dflash_worker(ctx, mosaic::PAGED);
+    cfg!(target_os = "linux")
+        && repo().join("research/qwen4-35b-a3b/spec/worker.sh").is_file()
+        && repo()
+            .join("artifacts/goal_loop")
+            .join(path)
+            .join("work/live.so")
+            .is_file()
 }
 
 // Preflight and worker launch must select the same pinned CUDA build.
 fn dflash_worker(ctx: u32, slots: u64) -> (&'static str, Option<&'static str>) {
     match (ctx, slots) {
+        (mosaic::LONG, mosaic::PAGED) if std::env::var("MOSAIC_EXPERT_AIO").as_deref() == Ok("1") => {
+            ("run-20270101-release/release-io1", Some("--shared"))
+        }
         (mosaic::LONG, mosaic::PAGED) => ("run-20270101-native/build2", Some("--shared")),
         (_, mosaic::PAGED) => ("run-20270101-prefetch/build2", Some("--paged")),
         _ => ("run-20270101-spec/build2", None),
@@ -153,11 +172,16 @@ pub fn guarded_worker(args: &[String]) -> Result<()> {
             matches!(args[6].as_str(), "cpu" | "gpu"),
             "Invalid execution mode"
         );
-        let mut cmd = Command::new(server());
+        let binary = server();
+        let mut cmd = Command::new(&binary);
+        if binary.starts_with(mosaic::runtime()) {
+            cmd.env("LD_LIBRARY_PATH", mosaic::runtime());
+        } else if args[6] == "gpu" {
+            cmd.env("LD_LIBRARY_PATH",repo().join("research/qwen4-35b-a3b/runtime-b13024/cudart-llama-b13024-bin-ubuntu-cuda-12.8-x64"));
+        }
         if args[6] == "cpu" {
             cmd.args(["-ngl", "0"]).env("CUDA_VISIBLE_DEVICES", "");
         } else {
-            cmd.env("LD_LIBRARY_PATH",repo().join("research/qwen4-35b-a3b/runtime-b13024/cudart-llama-b13024-bin-ubuntu-cuda-12.8-x64"));
             cmd.args(["-ngl", "999", "--device", "CUDA0"]);
         }
         cmd
@@ -456,7 +480,7 @@ impl Engine {
             tokio::time::sleep(Duration::from_secs(2)).await;
             dev = Device::detect();
         }
-        if msc && !dflash && !crate::native::ENABLED {
+        if !crate::native::ENABLED && !dflash && (msc || server().starts_with(mosaic::runtime())) {
             progress("Checking Mosaic CUDA runtime")?;
             mosaic::prepare_runtime()?;
         }

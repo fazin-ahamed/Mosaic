@@ -5,7 +5,9 @@ use crate::{
     mosaic,
 };
 use anyhow::{Result, ensure};
-use std::path::{Path, PathBuf};
+#[cfg(any(windows, target_os = "macos", test))]
+use std::path::Path;
+use std::path::PathBuf;
 
 pub const ENABLED: bool = cfg!(any(windows, target_os = "macos"));
 

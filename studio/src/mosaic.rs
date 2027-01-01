@@ -1,10 +1,9 @@
 //! Shared admission estimates for the serial cache and opt-in DFlash2 worker.
 use crate::model::{self, Device, GIB};
 use anyhow::{Context, Result, ensure};
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::process::Command;
 
 const MIB: u64 = 1 << 20;
 // At 8K, 19 is the largest mirror that lets one more full expert layer
@@ -27,6 +26,7 @@ const DFLASH_BANK: u64 = 3_928_227_840;
 pub const LONG: u32 = 131072;
 const BASE: u64 = 10991 + 7 * 206 - 990 - 285;
 const MANIFEST: &str = include_str!("../msc.sha256");
+const DIST_MANIFEST: &str = include_str!("../msc-dist.sha256");
 
 // Serial MSC "edges" layout. The indexer stores two 128-wide key rows
 // per position, even when selection only visits a subset of the cache.
@@ -53,7 +53,12 @@ impl ContextBytes {
 }
 
 pub fn runtime() -> PathBuf {
-    crate::studio_dir().join("runtime/linux-sm86-zup-v2")
+    let root = crate::studio_dir().join("runtime");
+    let dist = root.join("linux-sm86-dist");
+    if dist.is_dir() {
+        return dist;
+    }
+    root.join("linux-sm86-zup-v2")
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -300,7 +305,12 @@ pub fn prepare_runtime() -> Result<()> {
 }
 
 fn verify(dir: &Path) -> Result<()> {
-    for line in MANIFEST.lines() {
+    let manifest = if dir.ends_with("linux-sm86-dist") {
+        DIST_MANIFEST
+    } else {
+        MANIFEST
+    };
+    for line in manifest.lines() {
         let (hash, name) = line
             .split_once("  ")
             .expect("invalid embedded Mosaic manifest");
@@ -515,7 +525,10 @@ CPU_Mapped model buffer size = 272.81 MiB";
             };
             assert!(ring.compact(&dev));
             assert_eq!(ring.estimated_device(&dev), 5824 * MIB);
-            assert!(ring.check(&dev, ctx).is_ok());
+            assert_eq!(
+                ring.check(&dev, ctx).is_ok(),
+                cfg!(all(target_os = "linux", target_arch = "x86_64"))
+            );
             dev.gpu_free -= 1;
             assert!(ring.check(&dev, ctx).is_err());
             dev.gpu_free = 19 * GIB / 2;

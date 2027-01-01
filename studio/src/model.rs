@@ -633,6 +633,14 @@ mod tests {
             gpu_free: 10 * GIB,
             ..Device::default()
         };
+        if crate::native::ENABLED {
+            assert_eq!(dev.budget(false), 13 * GIB);
+            assert_eq!(dev.budget(true), 13 * GIB);
+            let discrete = Device { vram: 12 * GIB, ..dev };
+            assert_eq!(discrete.budget(true), 8 * GIB);
+            assert_eq!(Device::default().budget(true), 0);
+            return;
+        }
         assert_eq!(dev.budget(false), 4 * GIB);
         assert_eq!(dev.budget(true), 6 * GIB);
         let m = Model {

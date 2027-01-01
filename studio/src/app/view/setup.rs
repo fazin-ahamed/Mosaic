@@ -358,7 +358,8 @@ impl Studio {
         }
         let mut priorities = segment_group(p);
         let can_draft =
-            !crate::native::ENABLED && m.unified && matches!(self.ctx, 8192 | crate::mosaic::LONG);
+            m.unified && matches!(self.ctx, 8192 | crate::mosaic::LONG)
+                && crate::engine::has_draft_worker(self.ctx);
         let drafting = can_draft && self.goal == Goal::DFlash;
         let paged = drafting && self.plan(i).slots == crate::mosaic::PAGED;
         for (g, label, icon) in [

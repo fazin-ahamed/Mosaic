@@ -71,8 +71,9 @@ fn main() -> Result<()> {
         if args[1] != "--inspect" {
             let dflash = args.iter().any(|a| a == "--dflash");
             let long = args.iter().any(|a| a == "--128k");
-            let paged = (long && !native::ENABLED) || args.iter().any(|a| a == "--paged");
-            anyhow::ensure!(!paged || dflash, "Use --paged or --128k with --dflash.");
+            let paged = (long && dflash) || args.iter().any(|a| a == "--paged");
+            anyhow::ensure!(!paged || dflash, "Use --paged with --dflash.");
+            anyhow::ensure!(!long || m.unified, "128K requires the Unified pair.");
             anyhow::ensure!(
                 !dflash || (m.unified && !args.iter().any(|a| a == "--speed")),
                 "Use --dflash with Qwen4 Unified. Choose either --speed or --dflash."
