@@ -11,7 +11,8 @@ permissions:
   contents: read
 jobs:
   cuda:
-    runs-on: windows-2025
+    # CUDA 12.9 accepts the VS 2022 compiler. VS 2026's default is too new.
+    runs-on: windows-2022
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
@@ -27,6 +28,7 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+          vsversion: '2022'
       - name: Build Pascal and Ampere binaries with forward-compatible PTX
         run: python -u scripts/windows_cuda.py
         env:
