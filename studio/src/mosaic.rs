@@ -243,7 +243,7 @@ impl Ring {
         }
     }
     pub fn host_budget(dev: &Device) -> u64 {
-        dev.ram_cap() * 4 / 5
+        dev.linux_ram_cap() * 4 / 5
     }
     pub fn estimated_host(self, dev: &Device) -> u64 {
         if self.slots == PAGED {

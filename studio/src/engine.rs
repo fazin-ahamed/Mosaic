@@ -236,6 +236,10 @@ pub fn guarded_worker(args: &[String]) -> Result<()> {
     let ready = PathBuf::from(std::env::var_os("H2_OUTPUT_DIR").context("Missing run directory")?)
         .join("ready");
     let mut loading = args[6].starts_with("msc-");
+    let mapped = args[6]
+        .strip_prefix("msc-")
+        .and_then(|v| v.parse().ok())
+        .is_some_and(mosaic::file_backed);
     let mut previous = mosaic::Pressure::read();
     let mut child = cmd.spawn()?;
     let mut overheated = false;
@@ -253,7 +257,28 @@ pub fn guarded_worker(args: &[String]) -> Result<()> {
         }
         loading = loading && !ready.exists();
         if !loading {
-            std::thread::sleep(Duration::from_millis(400));
+            // A file-backed expert bank can fault in many pages on the first
+            // prompt. Pace hot bursts before they trip the hard thermal stop.
+            if mapped && model::storage_at_limit(64000, 82000) {
+                let pid = Pid::from_child(&child);
+                if kill_process(pid, Signal::STOP).is_ok() {
+                    let start = Instant::now();
+                    while lease.exists()
+                        && parent.exists()
+                        && !model::too_hot()
+                        && model::storage_at_limit(62000, 81000)
+                        && start.elapsed() < Duration::from_secs(5)
+                    {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    if model::too_hot() {
+                        overheated = true;
+                        break;
+                    }
+                    kill_process(pid, Signal::CONT)?;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(if mapped { 100 } else { 400 }));
             continue;
         }
         // Pace host registration and upload only. Sweep clean model pages
@@ -725,7 +750,14 @@ impl Engine {
             tokio::time::sleep(Duration::from_millis(250)).await;
             if msc && started.elapsed().as_secs() > seconds {
                 seconds = started.elapsed().as_secs();
-                progress(&format!("Loading Mosaic expert cache  ·  {seconds}s"))?;
+                let mode = if dflash {
+                    "Unified and DFlash2"
+                } else if cfg.slots == mosaic::LOW_MEMORY {
+                    "Unified in Low RAM mode"
+                } else {
+                    "Mosaic expert cache"
+                };
+                progress(&format!("Loading {mode}  ·  {seconds}s"))?;
             }
             if let Some(message) = engine.exit_message() {
                 bail!("{message}")

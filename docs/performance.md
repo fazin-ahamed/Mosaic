@@ -2,7 +2,7 @@
 
 **49.03 accepted decode tokens/s** on an RTX 3060 12 GB with 31 GiB of system RAM. The experimental worker used 3.784 GiB of peak cgroup memory and 7,716 MiB of sampled process VRAM in the timed run. The worker recorded zero swap. Five requests took 92.57 seconds including setup and cooling, or **12.19 visible output tokens/s**. The 100 tok/s goal remains open.
 
-These results cover the DFlash2 development worker on one Linux machine. The downloaded app uses the separate serial Unified path. The experiments require locally verified model identities, a draft model, native build products, placement priors and a saved context. We exclude those from the downloads.
+These results cover the DFlash2 development worker on one Linux machine. Studio 0.1.2 ships a separate DFlash2 implementation using the native Unified worker and a Q4_K_M draft. The results below apply only to the development worker, which uses separate draft files, placement priors and a saved context.
 
 ## What changed
 

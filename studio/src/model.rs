@@ -51,13 +51,24 @@ impl Device {
         self
     }
     pub fn ram_cap(&self) -> u64 {
-        let requested = match self.ram_limit_gib {
-            0 if crate::native::ENABLED => u64::MAX,
-            0 => 10 * GIB,
-            n => u64::from(n) * GIB,
+        if !crate::native::ENABLED {
+            return self.linux_ram_cap();
+        }
+        let available = self.free.saturating_sub(2 * GIB);
+        match self.ram_limit_gib {
+            0 => available,
+            n => available.min(u64::from(n) * GIB),
+        }
+    }
+    pub fn linux_ram_cap(&self) -> u64 {
+        let limit = if self.ram_limit_gib == 0 {
+            10
+        } else {
+            self.ram_limit_gib
         };
-        let reserve = if crate::native::ENABLED { 2 } else { 10 };
-        requested.min(self.free.saturating_sub(reserve * GIB))
+        self.free
+            .saturating_sub(10 * GIB)
+            .min(u64::from(limit) * GIB)
     }
     pub fn detect() -> Self {
         Self::detect_for(Default::default())
@@ -577,7 +588,7 @@ pub fn ready_to_load() -> bool {
     !storage_at_limit(62000, 80000)
 }
 
-fn storage_at_limit(composite: u32, sensor: u32) -> bool {
+pub(crate) fn storage_at_limit(composite: u32, sensor: u32) -> bool {
     let Ok(hw) = fs::read_dir("/sys/class/hwmon") else {
         return false;
     };

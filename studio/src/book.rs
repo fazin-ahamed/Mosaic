@@ -99,9 +99,17 @@ fn windows_backend_migrates_and_round_trips() {
     use crate::native::WindowsBackend;
     let mut saved = serde_json::to_value(Book::default()).unwrap();
     saved.as_object_mut().unwrap().remove("windows_backend");
+    saved.as_object_mut().unwrap().remove("ram_limit_gib");
     let mut book: Book = serde_json::from_value(saved).unwrap();
+    assert_eq!(book.ram_limit_gib, 0);
+    book.ram_limit_gib = 4;
     assert_eq!(book.windows_backend, WindowsBackend::Auto);
     book.windows_backend = WindowsBackend::Vulkan;
+    let saved = serde_json::to_value(&book).unwrap();
+    assert_eq!(
+        serde_json::from_value::<Book>(saved).unwrap().ram_limit_gib,
+        4
+    );
     let saved = serde_json::to_vec(&book).unwrap();
     assert_eq!(
         serde_json::from_slice::<Book>(&saved)

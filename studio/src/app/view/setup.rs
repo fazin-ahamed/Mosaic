@@ -359,7 +359,7 @@ impl Studio {
                     move |s, _, _| {
                         s.ctx = n;
                         if (s.goal == Goal::DFlash && !crate::engine::has_draft_worker(n))
-                            || (n == crate::mosaic::LONG && s.goal != Goal::DFlash)
+                            || (n == crate::mosaic::LONG && s.goal == Goal::Speed)
                         {
                             s.goal = Goal::Balanced;
                         }
@@ -473,7 +473,11 @@ impl Studio {
                 choice(
                     p,
                     "ram-value",
-                    format!("{start} GiB"),
+                    if cap == 0 {
+                        format!("{:.1} GiB", dev.ram_cap() as f64 / GIB as f64)
+                    } else {
+                        format!("{start} GiB")
+                    },
                     "",
                     cap != 0,
                     cx,
@@ -497,7 +501,7 @@ impl Studio {
             "On next load · Checks worker RAM every 250 ms".to_owned()
         } else {
             format!(
-                "On next load · {:.1} GiB cap now · 80% working budget",
+                "Next load · Up to {:.1} GiB · 80% working budget",
                 dev.ram_cap() as f64 / GIB as f64
             )
         };

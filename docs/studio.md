@@ -1,6 +1,6 @@
 # Install and build Mosaic Studio
 
-Use the [release archive for your platform](https://github.com/fazin-ahamed/Mosaic/releases/tag/v0.1.1) for a first run. The source archive contains the Studio project, inference overlays and guard. It leaves out generated libraries, weights, personal settings and research captures.
+Use the [release archive for your platform](https://github.com/fazin-ahamed/Mosaic/releases/tag/v0.1.2) for a first run. The source archive contains the Studio project, inference overlays and guard. It leaves out generated libraries, weights, personal settings and research captures.
 
 ## Check a download
 
@@ -8,15 +8,15 @@ Compare the hash with the entry in `SHA256SUMS` on the same release. The checksu
 
 | Platform | Run beside the downloaded archive |
 | --- | --- |
-| PowerShell | `Get-FileHash .\Mosaic-Studio-0.1.1-windows-x86_64-Setup.exe -Algorithm SHA256` |
-| macOS | `shasum -a 256 Mosaic-Studio-0.1.1-macos-arm64.dmg` |
-| Linux | `sha256sum Mosaic-Studio-0.1.1-linux-x86_64.AppImage` |
+| PowerShell | `Get-FileHash .\Mosaic-Studio-0.1.2-windows-x86_64-Setup.exe -Algorithm SHA256` |
+| macOS | `shasum -a 256 Mosaic-Studio-0.1.2-macos-arm64.dmg` |
+| Linux | `sha256sum Mosaic-Studio-0.1.2-linux-x86_64.AppImage` |
 
 ### Windows
 
-Run **Setup.exe** to install for your Windows account. Open **Mosaic Studio** from Start. To remove it, use **Settings → Apps → Installed apps**. For a portable copy, extract the entire ZIP and keep the `runtime\windows` tree beside **Mosaic Studio.exe**. Install the GPU vendor's driver and Microsoft Visual C++ x64 runtime. SmartScreen can warn about unsigned software.
+Run **Setup.exe** to install for your Windows account. Open **Mosaic Studio** from Start. To remove it, use **Settings → Apps → Installed apps**. For a portable copy, extract the entire ZIP and keep the full `runtime` tree beside **Mosaic Studio.exe**. Install the GPU vendor's driver and Microsoft Visual C++ x64 runtime. SmartScreen can warn about unsigned software.
 
-Open **Preferences → GPU backend**. **Auto** asks the bundled CUDA worker to enumerate devices once per launch. If it reports no CUDA device or the probe fails, Studio selects Vulkan. To switch manually, unload the model in **Devices**, select **CUDA** or **Vulkan**, then reopen the model. Studio saves this choice. An explicit selection stays in effect even if the model fails to fit. A GPU session must report both layer offload and a nonempty device buffer.
+Open **Preferences → GPU backend**. **Auto** asks the bundled CUDA worker to enumerate devices once per launch. If it reports no CUDA device or the probe fails, Studio selects Vulkan. To switch manually, click **Unload** in the title bar, select **CUDA** or **Vulkan**, then reopen the model. Studio saves this choice. An explicit selection stays in effect even if the model fails to fit. A GPU session must report both layer offload and a nonempty device buffer.
 
 The Windows package includes separate Vulkan and CUDA workers. The CUDA 12.9 build targets Pascal (sm_61, including the GTX 1060) and Ampere (sm_86) and includes PTX. NVIDIA documents [Pascal compute capability](https://developer.nvidia.com/cuda/gpus/legacy), [Vulkan support](https://developer.nvidia.com/vulkan-driver) and the [CUDA 13 compiler change](https://developer.nvidia.com/blog/navigating-gpu-architecture-support-a-guide-for-nvidia-cuda-developers/). Start with a small model on 3–6 GiB cards. Hardware support alone cannot tell you whether a specific model fits.
 
@@ -32,9 +32,9 @@ Pick one format. Both system packages add **Mosaic Studio** to the application m
 
 | Format | Install or start |
 | --- | --- |
-| RPM | `sudo dnf install ./Mosaic-Studio-0.1.1-linux-x86_64.rpm` |
-| DEB | `sudo apt install ./Mosaic-Studio-0.1.1-linux-x86_64.deb` |
-| AppImage | `chmod +x Mosaic-Studio-0.1.1-linux-x86_64.AppImage && ./Mosaic-Studio-0.1.1-linux-x86_64.AppImage` |
+| RPM | `sudo dnf install ./Mosaic-Studio-0.1.2-linux-x86_64.rpm` |
+| DEB | `sudo apt install ./Mosaic-Studio-0.1.2-linux-x86_64.deb` |
+| AppImage | `chmod +x Mosaic-Studio-0.1.2-linux-x86_64.AppImage && ./Mosaic-Studio-0.1.2-linux-x86_64.AppImage` |
 | Archive | Extract the folder and run `./studio/Mosaic` inside it. |
 
 All four formats use Vulkan for the interface and CUDA for the supplied inference worker. They target NVIDIA compute capability 8.6 and need working `nvidia-smi`, CUDA 13 runtime and cuBLAS on the system library path, glibc 2.43 or later, Python 3.11+, systemd user scopes and cgroup v2. The AppImage also needs FUSE for mounting. On systems without FUSE, use `--appimage-extract-and-run`. Use a graphical desktop with XKB, fontconfig, Wayland or X11 and Vulkan libraries.
@@ -54,9 +54,24 @@ For the Mosaic Qwen4 pair, keep the following files in one folder and choose the
 
 Choose **Balanced** and start with 8K. Larger windows increase memory demand. Opening a 128K window alone does not test a full conversation. The [performance report](performance.md) explains the restored-context method and the experimental verifier.
 
+### DFlash2 chat
+
+Open the verified pair and select **Optimize for → DFlash2 → Open chat**. Studio checks the included draft's SHA-256 and verifies its initialization in the local worker. If the check fails, reinstall the complete package or choose Balanced. No separate server or draft download is needed in a binary install.
+
+DFlash2 supports the 8K, 16K, 32K, 64K and 128K setup choices. It uses greedy chat, keeps prompt caching off and can answer differently from Balanced. The bundled draft uses intermediate features of Qwen4 35B A3B. Other GGUF models use their own metadata, tokenizer and standard worker. Agent tool requests use Balanced.
+
+### Memory and unloading
+
+Click **Unload** in the title bar to release a local worker. With an external server, **Disconnect** leaves that server running. Finish or stop a pending response first. Chat history and original model files stay in place.
+
+**Worker RAM limit** applies on the next local load and persists across launches. **Auto** follows available memory. Use **−** and **+** to set a limit in whole GiB. The meters show estimated use divided by the working budget. The line below reports installed and currently available RAM. When replacing a loaded model, Studio plans against its pre-load snapshot and checks resources again after unloading.
+
+- Linux caps the worker at the smaller of the requested limit and available RAM minus 10 GiB. Auto requests 10 GiB. At 80% of the cap Linux starts reclaiming pages. A 4 GiB cap therefore gives a 3.2 GiB working budget if enough RAM is available. The cap includes file cache and excludes the Studio interface. **Low RAM** maps expert weights on demand and uses the 6 GiB GPU profile. Expect more disk reads. The estimate for mapped weights is a startup minimum.
+- Windows and macOS reserve 2 GiB for the system. A manual limit stops the worker when its sampled resident memory exceeds the setting. The 250 ms sampling interval allows brief overshoots. Dedicated video memory is separate. The native worker chooses layer placement at launch.
+
 ## Build the native app
 
-Use a current stable Rust toolchain with Cargo and the platform SDK. Keep `Cargo.lock` in place. The Windows and macOS source launchers use Python 3.12 and CMake to fetch a pinned llama.cpp tarball, verify its hash, apply Mosaic's overlays and build the worker. They also check for a usable device. No model is downloaded by the build.
+Use a current stable Rust toolchain with Cargo and the platform SDK. Keep `Cargo.lock` in place. The Windows and macOS source launchers use Python 3.12 and CMake to fetch a pinned llama.cpp tarball, verify its hash, apply Mosaic's overlays and build the worker. They also check for a usable device. The Cargo build downloads no model. To enable DFlash2 in a source checkout, copy the release's `runtime/dflash2` folder into `studio/runtime/dflash2`. The packaging script uses that file when present, or fetches the [pinned draft](https://huggingface.co/gufo-org/Qwen4-35B-A3B-DFlash2-GGUF/tree/66d7eb473e4a26ce6331e7cf78a2551b439e341a) and verifies its checksum. The license and attribution ship with the draft.
 
 **PowerShell in an x64 Visual Studio 2022 developer environment** needs MSVC and the Windows SDK. Vulkan needs the Vulkan SDK including glslc. CUDA needs Ninja and a compatible toolkit. For a GTX 1060, use CUDA 12.9. Set `MOSAIC_BACKEND` to `cuda` or `vulkan` to build that worker. The packaged app includes both. The optional HIP worker requires its own development toolchain.
 
@@ -82,6 +97,8 @@ cargo build --release --locked --manifest-path studio/Cargo.toml
 ```
 
 Use `--inspect path/to/model.gguf` to read metadata and verify a file. Use `--smoke path/to/model.gguf --gpu` for an actual short arithmetic generation. A successful smoke run displays the answer 9 and releases the worker. Mac and Windows source users can pass those arguments through their launcher.
+
+Use `--check-dflash` to verify the installed draft offline. Use `--smoke path/to/first-shard.gguf --dflash --ram-gib 4` to exercise generation with a 4 GiB worker limit on a compatible Linux host. Omit the limit for Auto. The test streams an arithmetic answer, then checks actual proposed and accepted counts on a second prompt. Linux `--low-ram` selects the separate serial profile. Development-only `--dflash --research` and `--dflash --paged` require the original research assets.
 
 ## Verification and release packaging
 
