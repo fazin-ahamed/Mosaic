@@ -1,0 +1,104 @@
+name: Studio installer
+run-name: Package ${{ inputs.platform }} from native build ${{ inputs.native_run }}
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Installer
+        required: true
+        type: choice
+        options: [macos, windows]
+      native_run:
+        description: Successful Native Studio run ID
+        required: true
+        type: string
+      cuda_run:
+        description: Successful Native Windows CUDA run ID (Windows only)
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  package:
+    runs-on: ${{ inputs.platform == 'macos' && 'macos-15' || 'windows-2025' }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            studio
+            scripts/packaging
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Get dependency notices for the locked target
+        shell: bash
+        run: |
+          cargo fetch --locked --manifest-path studio/Cargo.toml --target "$(rustc -vV | sed -n 's/^host: //p')"
+      - name: Fetch and verify this repository's native binaries
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NATIVE: ${{ inputs.native_run }}
+          CUDA: ${{ inputs.cuda_run }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          import hashlib, json, os, subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          from package_studio import TARGETS, package
+          platform = os.environ["PLATFORM"]
+          inputs = Path("inputs")
+          inputs.mkdir()
+          runner, _ = TARGETS[platform]
+          api = ["gh", "api"]
+          base = "repos/" + os.environ["GITHUB_REPOSITORY"] + "/actions/"
+          def fetch(run, workflow, names):
+              path = base + "runs/" + str(int(run))
+              meta = json.loads(subprocess.check_output([*api, path]))
+              assert meta["path"] == ".github/workflows/" + workflow
+              assert meta["event"] in ("push", "workflow_dispatch") and meta["conclusion"] == "success"
+              print("Using", workflow, meta["head_sha"], flush=True)
+              artifacts = json.loads(subprocess.check_output([*api, path + "/artifacts"]))["artifacts"]
+              for name in names:
+                  artifact, = [a for a in artifacts if a["name"] == name and not a["expired"]]
+                  archive = inputs / (name + ".zip")
+                  with archive.open("xb") as out:
+                      subprocess.run([*api, base + "artifacts/" + str(artifact["id"]) + "/zip"], stdout=out, check=True)
+                  with archive.open("rb") as f:
+                      assert "sha256:" + hashlib.file_digest(f, "sha256").hexdigest() == artifact["digest"]
+          fetch(os.environ["NATIVE"], "native.yml", ["studio-" + runner, "worker-" + runner])
+          if platform == "windows":
+              fetch(os.environ["CUDA"], "windows-cuda.yml", ["worker-windows-cuda"])
+          package(platform, inputs, Path("dist"), None)
+      - name: Install and uninstall Windows Studio
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = python -c "import tomllib;print(tomllib.load(open('studio/Cargo.toml','rb'))['package']['version'])"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc /Qp "/DStudioVersion=$version" scripts\packaging\windows.iss
+          if ($LASTEXITCODE) { throw "Installer compilation failed" }
+          $exe = (Get-Item dist\*-Setup.exe).FullName
+          $path = "$env:RUNNER_TEMP\Mosaic Smoke"
+          $result = Start-Process -FilePath $exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$path`"" -Wait -PassThru
+          if ($result.ExitCode -or !(Test-Path "$path\Mosaic Studio.exe")) { throw "Installation failed" }
+          if (!(Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Mosaic Studio.lnk")) { throw "Shortcut missing" }
+          if (!(Test-Path "$env:SystemRoot\System32\vulkan-1.dll")) { choco install vulkan-sdk -y --no-progress }
+          foreach ($backend in 'vulkan','cuda') {
+            & "$path\runtime\windows\build-unified-$backend\bin\llama-server.exe" --version
+            if ($LASTEXITCODE) { throw "$backend did not launch" }
+          }
+          $uninstall = Start-Process -FilePath "$path\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
+          if ($uninstall.ExitCode -or (Test-Path "$path\Mosaic Studio.exe")) { throw "Uninstall failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ inputs.platform }}
+          if-no-files-found: error
+          path: dist/Mosaic-Studio-*
+          compression-level: 0
+          retention-days: 5

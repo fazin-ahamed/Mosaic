@@ -4,6 +4,8 @@ from hashlib import sha256
 import argparse
 import plistlib
 import shutil
+import subprocess
+import sys
 import tarfile
 import tomllib
 import zipfile
@@ -51,6 +53,25 @@ def portable_owner(info):
     return info
 
 
+def extract_worker(archive, destination, backend):
+    prefix = f"build-unified-{backend}/bin/"
+    windows = backend != "metal"
+    required = {"llama-server.exe" if windows else "llama-server", "llama.cpp-license.txt"}
+    if windows:
+        required.update({"ggml-" + backend + ".dll", "ggml-cpu.dll", "ggml-base.dll",
+                         "ggml.dll", "llama.dll", "llama-server-impl.dll", "llama-common.dll", "mtmd.dll"})
+    if backend == "cuda":
+        required.update({"cudart64_12.dll", "cublas64_12.dll", "cublaslt64_12.dll",
+                         "cuda_cudart-license", "libcublas-license"})
+    with zipfile.ZipFile(archive) as z:
+        files = [f for f in z.namelist() if f.startswith(prefix) and Path(f).parent == Path(prefix)
+                 and (Path(f).name.lower() in required or f.lower().endswith(".dll"))]
+        missing = required.difference(Path(f).name.lower() for f in files)
+        if missing:
+            raise ValueError(f"Incomplete {backend} worker: {sorted(missing)}")
+    extract(archive, destination, files)
+
+
 def package(platform, inputs, out, llama):
     runner, arch = TARGETS[platform]
     stem = f"Mosaic-Studio-{VERSION}-{platform}-{arch}"
@@ -90,14 +111,11 @@ def package(platform, inputs, out, llama):
         shutil.copy(llama / "LICENSE", root / "llama.cpp-LICENSE.txt")
         shutil.copytree(llama / "licenses", root / "licenses")
     else:
-        worker = inputs / f"worker-{runner}.zip"
-        prefix = "build-unified-" + ("metal" if platform == "macos" else "vulkan") + "/bin/"
-        server = "llama-server" + (".exe" if platform == "windows" else "")
-        files = [prefix + server, prefix + "llama.cpp-LICENSE.txt"]
-        with zipfile.ZipFile(worker) as z:
-            files.extend(f for f in z.namelist() if f.startswith(prefix)
-                         and Path(f).parent == Path(prefix) and f.endswith(".dll"))
-        extract(worker, directory / "runtime" / platform, files)
+        workers = directory / "runtime" / platform
+        extract_worker(inputs / f"worker-{runner}.zip", workers,
+                       "metal" if platform == "macos" else "vulkan")
+        if platform == "windows":
+            extract_worker(inputs / "worker-windows-cuda.zip", workers, "cuda")
     name = "mosaic-studio" + (".exe" if platform == "windows" else "")
     extract(inputs / f"studio-{runner}.zip", directory, [name])
     if platform == "windows":
@@ -107,6 +125,9 @@ def package(platform, inputs, out, llama):
                 if path.is_file():
                     z.write(path, path.relative_to(root.parent))
     else:
+        if platform == "macos" and sys.platform == "darwin":
+            subprocess.run(["bash", "scripts/packaging/macos.sh", (root / "Mosaic Studio.app").resolve(),
+                            out.resolve() / (stem + ".dmg")], cwd=ROOT, check=True)
         with tarfile.open(out / (stem + ".tar.gz"), "x:gz", compresslevel=5) as t:
             t.add(root, arcname=root.name, filter=portable_owner)
 
