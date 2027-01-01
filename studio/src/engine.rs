@@ -264,18 +264,23 @@ pub fn guarded_worker(args: &[String]) -> Result<()> {
         if !loading {
             // A file-backed expert bank can fault in many pages on the first
             // prompt. Pace hot bursts before they trip the hard thermal stop.
-            if mapped && model::pace_storage() && model::storage_at_limit(64000, 82000) {
+            if mapped && !model::ready_to_load() {
                 let pid = Pid::from_child(&child);
                 if kill_process(pid, Signal::STOP).is_ok() {
                     let start = Instant::now();
+                    let delay = if model::storage_at_limit(67000, 83000) {
+                        1800
+                    } else {
+                        120
+                    };
                     while lease.exists()
                         && parent.exists()
                         && !model::too_hot()
                         && model::pace_storage()
                         && model::storage_at_limit(62000, 81000)
-                        && start.elapsed() < Duration::from_secs(5)
+                        && start.elapsed() < Duration::from_millis(delay)
                     {
-                        std::thread::sleep(Duration::from_millis(100));
+                        std::thread::sleep(Duration::from_millis(40));
                     }
                     if model::too_hot() {
                         overheated = true;
@@ -591,7 +596,13 @@ impl Engine {
                 dev.free = now.available;
                 let tight = mosaic::Ring::host_budget(&dev) < ring.host || now.busy(prev);
                 prev = now;
-                steady = if warm || tight { 0 } else { steady + 1 };
+                // Give the drive a brief head start. The worker can pace
+                // uploads even if the early warning stays on continuously.
+                steady = if tight || (warm && start.elapsed().as_secs() < 5) {
+                    0
+                } else {
+                    steady + 1
+                };
                 if steady >= 4 {
                     dev = Device::detect().with_limit(cfg.ram_limit_gib);
                     if ring.check(&dev, cfg.ctx).is_ok() {
@@ -600,16 +611,9 @@ impl Engine {
                     steady = 0;
                 }
                 if start.elapsed().as_secs() >= 90 {
-                    bail!(
-                        "{}",
-                        if warm {
-                            "Let the drive cool before retrying."
-                        } else {
-                            "Memory is still busy. Free some RAM before retrying."
-                        }
-                    );
+                    bail!("Memory is still busy. Free some RAM before retrying.");
                 }
-                progress(if warm {
+                progress(if warm && start.elapsed().as_secs() < 5 {
                     "Files verified · Waiting for the drive to cool"
                 } else if tight || dev.gpu_free < ring.min_gpu() {
                     "Files verified · Waiting for memory pressure to settle"
@@ -949,8 +953,9 @@ impl Engine {
         let start = Instant::now();
         let mut stats = Stats::default();
         let mut request = self.request("/v1/chat/completions").json(&body);
-        if self.config.is_some() && self.ctx == mosaic::LONG {
-            // A fresh long prefill can exceed the default three-minute timeout.
+        if self.config.as_ref().is_some_and(|cfg| cfg.model.unified) {
+            // Prefill and paced file-backed generation can take longer
+            // than three minutes even while tokens continue to arrive.
             request = request.timeout(Duration::from_secs(3600));
         }
         let mut r = request.send().await?;

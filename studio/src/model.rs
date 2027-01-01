@@ -318,20 +318,16 @@ pub fn digest_file(file: &mut File, mut progress: impl FnMut(u64) -> Result<()>)
     loop {
         if chunks % 128 == 0 {
             // Pace large sequential reads before the hard thermal stop.
-            if large && pace_storage() && storage_at_limit(64000, 83000) {
-                let start = std::time::Instant::now();
-                while !ready_to_load() {
-                    ensure!(
-                        !too_hot(),
-                        "Storage temperature limit reached. Let the drive cool before retrying."
-                    );
-                    ensure!(
-                        start.elapsed().as_secs() < 90,
-                        "The drive is still warm. Let it cool before retrying."
-                    );
-                    progress(0)?;
-                    std::thread::sleep(std::time::Duration::from_secs(1));
-                }
+            if large && !ready_to_load() && !too_hot() {
+                // Some drives idle above the early threshold. Let each
+                // chunk make progress while staying below the hard limit.
+                progress(0)?;
+                let ms = if storage_at_limit(67000, 83000) {
+                    1250
+                } else {
+                    180
+                };
+                std::thread::sleep(std::time::Duration::from_millis(ms));
             }
             ensure!(
                 !too_hot(),
@@ -583,9 +579,9 @@ pub fn too_hot() -> bool {
     storage_at_limit(70000, 85000)
 }
 
-// Allow the drive to cool between a full shard verification and GPU upload.
+// The same early threshold drives the warning, verification and GPU upload.
 pub fn ready_to_load() -> bool {
-    !pace_storage() || !storage_at_limit(62000, 80000)
+    !pace_storage() || !storage_at_limit(64000, 82000)
 }
 
 // The UI and the guarded worker share this per-library preference. Never
