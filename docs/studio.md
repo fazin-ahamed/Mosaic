@@ -1,28 +1,43 @@
 # Install and build Mosaic Studio
 
-Use the [release archive for your platform](https://github.com/fazin-ahamed/Mosaic/releases/tag/v0.1.0) for a first run. The source archive contains the Studio project, inference overlays and guard. It leaves out generated libraries, weights, personal settings and research captures.
+Use the [release archive for your platform](https://github.com/fazin-ahamed/Mosaic/releases/tag/v0.1.1) for a first run. The source archive contains the Studio project, inference overlays and guard. It leaves out generated libraries, weights, personal settings and research captures.
 
 ## Check a download
 
-Compare the hash with the entry in `SHA256SUMS` on the same release. These packages are unsigned. The checksums detect damaged or mismatched files. They do not establish a publisher identity.
+Compare the hash with the entry in `SHA256SUMS` on the same release. The checksums detect damaged or mismatched files. The packages do not have a verified publisher signature.
 
 | Platform | Run beside the downloaded archive |
 | --- | --- |
-| PowerShell | `Get-FileHash .\Mosaic-Studio-0.1.0-windows-x86_64.zip -Algorithm SHA256` |
-| macOS | `shasum -a 256 Mosaic-Studio-0.1.0-macos-arm64.tar.gz` |
-| Linux | `sha256sum Mosaic-Studio-0.1.0-linux-x86_64.tar.gz` |
+| PowerShell | `Get-FileHash .\Mosaic-Studio-0.1.1-windows-x86_64-Setup.exe -Algorithm SHA256` |
+| macOS | `shasum -a 256 Mosaic-Studio-0.1.1-macos-arm64.dmg` |
+| Linux | `sha256sum Mosaic-Studio-0.1.1-linux-x86_64.AppImage` |
 
 ### Windows
 
-Extract the ZIP, open the **Mosaic Studio** folder and run **Mosaic Studio.exe**. Keep the accompanying `runtime\windows` tree intact. The packaged worker uses Vulkan on x64. Use a vendor GPU driver with Vulkan support and the Visual C++ x64 runtime. SmartScreen can warn about unsigned software. Build from source if your device policy requires it.
+Run **Setup.exe** to install for your Windows account. Open **Mosaic Studio** from Start. To remove it, use **Settings → Apps → Installed apps**. For a portable copy, extract the entire ZIP and keep the `runtime\windows` tree beside **Mosaic Studio.exe**. Install the GPU vendor's driver and Microsoft Visual C++ x64 runtime. SmartScreen can warn about unsigned software.
+
+Open **Preferences → GPU backend**. **Auto** asks the bundled CUDA worker to enumerate devices once per launch. If it reports no CUDA device or the probe fails, Studio selects Vulkan. To switch manually, unload the model in **Devices**, select **CUDA** or **Vulkan**, then reopen the model. Studio saves this choice. An explicit selection stays in effect even if the model fails to fit. A GPU session must report both layer offload and a nonempty device buffer.
+
+The Windows package includes separate Vulkan and CUDA workers. The CUDA 12.9 build targets Pascal (sm_61, including the GTX 1060) and Ampere (sm_86) and includes PTX. NVIDIA documents [Pascal compute capability](https://developer.nvidia.com/cuda/gpus/legacy), [Vulkan support](https://developer.nvidia.com/vulkan-driver) and the [CUDA 13 compiler change](https://developer.nvidia.com/blog/navigating-gpu-architecture-support-a-guide-for-nvidia-cuda-developers/). Start with a small model on 3–6 GiB cards. Hardware support alone cannot tell you whether a specific model fits.
+
+The CUDA runtime and cuBLAS libraries are included for use with Mosaic Studio under the [NVIDIA CUDA Toolkit terms](https://docs.nvidia.com/cuda/archive/12.9.1/eula/index.html). See the notices in `runtime\windows\build-unified-cuda\bin`.
 
 ### Apple silicon
 
-Extract the archive and move **Mosaic Studio.app** to Applications. The Metal worker lives inside the app bundle. Intel Macs are outside this release. Gatekeeper may block the unsigned, unnotarized bundle. A local build is available below. The app checks actual GPU offload before accepting a GPU session.
+Open the DMG and drag **Mosaic Studio** onto **Applications**, then eject the image. The Metal worker lives inside the app bundle. This arm64 build uses ad hoc signatures for local integrity. It has no Developer ID signature or notarization, so Gatekeeper may block it. A local build is available below.
 
 ### Linux
 
-Extract the archive and run `./studio/Mosaic` in the **Mosaic Studio** folder. The app uses Vulkan for the interface and CUDA for the supplied inference worker. The GPU package targets NVIDIA compute capability 8.6. It needs a working `nvidia-smi`, CUDA 13 runtime and cuBLAS on the system library path, glibc 2.43 or later, Python 3.11+, systemd user scopes and cgroup v2. Test the package on a graphical desktop with the XKB, fontconfig, Wayland or X11 and Vulkan libraries.
+Pick one format. Both system packages add **Mosaic Studio** to the application menu and install the `mosaic-studio` command. They keep Studio in `/opt/mosaic-studio` and leave the user library separate.
+
+| Format | Install or start |
+| --- | --- |
+| RPM | `sudo dnf install ./Mosaic-Studio-0.1.1-linux-x86_64.rpm` |
+| DEB | `sudo apt install ./Mosaic-Studio-0.1.1-linux-x86_64.deb` |
+| AppImage | `chmod +x Mosaic-Studio-0.1.1-linux-x86_64.AppImage && ./Mosaic-Studio-0.1.1-linux-x86_64.AppImage` |
+| Archive | Extract the folder and run `./studio/Mosaic` inside it. |
+
+All four formats use Vulkan for the interface and CUDA for the supplied inference worker. They target NVIDIA compute capability 8.6 and need working `nvidia-smi`, CUDA 13 runtime and cuBLAS on the system library path, glibc 2.43 or later, Python 3.11+, systemd user scopes and cgroup v2. The AppImage also needs FUSE for mounting. On systems without FUSE, use `--appimage-extract-and-run`. Use a graphical desktop with XKB, fontconfig, Wayland or X11 and Vulkan libraries.
 
 The Linux guard reserves 10 GiB of host memory for other applications. Even a small CPU session requires at least 12 GiB of available RAM and 7.5 GiB of free NVIDIA memory for admission. Unified needs more headroom. A refused launch leaves the model files alone. See the device view, unload other models and check the worker log under `MOSAIC_HOME/runs`. Never run the worker outside its supervisor to bypass admission.
 
@@ -43,7 +58,7 @@ Choose **Balanced** and start with 8K. Larger windows increase memory demand. Op
 
 Use a current stable Rust toolchain with Cargo and the platform SDK. Keep `Cargo.lock` in place. The Windows and macOS source launchers use Python 3.12 and CMake to fetch a pinned llama.cpp tarball, verify its hash, apply Mosaic's overlays and build the worker. They also check for a usable device. No model is downloaded by the build.
 
-**PowerShell in an x64 Visual Studio developer environment** needs MSVC, the Windows SDK and the Vulkan SDK including glslc. To reproduce the packaged backend, select Vulkan explicitly. Optional CUDA and HIP source backends need their own matching development toolchains.
+**PowerShell in an x64 Visual Studio 2022 developer environment** needs MSVC and the Windows SDK. Vulkan needs the Vulkan SDK including glslc. CUDA needs Ninja and a compatible toolkit. For a GTX 1060, use CUDA 12.9. Set `MOSAIC_BACKEND` to `cuda` or `vulkan` to build that worker. The packaged app includes both. The optional HIP worker requires its own development toolchain.
 
 ```powershell
 $env:MOSAIC_BACKEND = "vulkan"
@@ -70,9 +85,9 @@ Use `--inspect path/to/model.gguf` to read metadata and verify a file. Use `--sm
 
 ## Verification and release packaging
 
-Native runners build the UI, run the Rust tests and use the executable to inspect a miniature GGUF. Separate native jobs build and launch the Metal and Vulkan workers with `--version`. Those checks do not run Qwen4 on a physical Mac or Windows GPU. Test hardware-specific memory use, long-context retrieval and output quality before relying on a device configuration.
+The [native jobs](https://github.com/fazin-ahamed/Mosaic/actions/runs/53191215000) build the UI, run Rust tests, inspect a miniature GGUF and build the Vulkan and Metal workers. The [Windows CUDA job](https://github.com/fazin-ahamed/Mosaic/actions/runs/53190418095) uses the pinned Windows toolkit. Hardware-specific memory use, long-context retrieval and output quality still need testing on physical Mac and Windows GPUs.
 
-All five [native jobs for the release binaries](https://github.com/fazin-ahamed/Mosaic/actions/runs/53187260885) passed. The extracted Linux archive ran both the Qwen2.5 starter and Qwen4 Unified on an RTX 3060. Each answered the arithmetic smoke test correctly and released its worker. The Unified run used the 8K Balanced profile, peaked at 4.253 GiB of cgroup memory and recorded zero worker swap. Shard verification and a paced cold load took several minutes. These are startup and generation checks, independent of the speculative benchmark.
+The previous 0.1.0 Linux archive ran both the Qwen2.5 starter and Qwen4 Unified on an RTX 3060. Each answered the arithmetic smoke test correctly and released its worker. The Unified run used the 8K Balanced profile, peaked at 4.253 GiB of cgroup memory and recorded zero worker swap. Shard verification and a paced cold load took several minutes. These are startup and generation checks, independent of the speculative benchmark.
 
 The [packager](../scripts/package_studio.py) consumes verified workflow ZIPs and a relocated Linux CUDA runtime. The [relocator](../studio/linux_bundle.py) checks the original manifest, removes machine-specific runtime search paths and prints the new manifest. The Linux worker is a pinned development build. Building that exact CUDA overlay from an empty checkout still requires the matching upstream build tree.
 

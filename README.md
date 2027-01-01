@@ -13,17 +13,19 @@
 
 Mosaic Studio is a native desktop app built with Rust and GPUI. Pick a GGUF file or a complete set of shards. Studio reads the model metadata, estimates memory at your chosen context length and starts the inference worker for you.
 
-## Download 0.1.0
+## Download 0.1.1
 
-Choose the archive for your machine. Extract the whole folder and keep the runtime next to the app. The packages run directly on each operating system. You don't need WSL, Docker or a separately managed server.
+Choose the download for your machine. Studio starts its own local worker. You don't need WSL, Docker or a separately managed server.
 
 | System | Download | Open |
 | --- | --- | --- |
-| Windows x64 · Vulkan | [ZIP](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.1.0/Mosaic-Studio-0.1.0-windows-x86_64.zip) | `Mosaic Studio.exe` |
-| Apple silicon · Metal | [Mac archive](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.1.0/Mosaic-Studio-0.1.0-macos-arm64.tar.gz) | `Mosaic Studio.app` |
-| Linux x86-64 · CUDA 13 | [Linux archive](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.1.0/Mosaic-Studio-0.1.0-linux-x86_64.tar.gz) | `./studio/Mosaic` from the extracted folder |
+| Windows x64 · CUDA and Vulkan | [Setup.exe](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.1.1/Mosaic-Studio-0.1.1-windows-x86_64-Setup.exe) · [Portable ZIP](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.1.1/Mosaic-Studio-0.1.1-windows-x86_64.zip) | Open **Mosaic Studio** from Start. |
+| Apple silicon · Metal | [DMG](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.1.1/Mosaic-Studio-0.1.1-macos-arm64.dmg) · [Archive](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.1.1/Mosaic-Studio-0.1.1-macos-arm64.tar.gz) | Drag **Mosaic Studio** into Applications. |
+| Linux x86-64 · CUDA 13 | [AppImage](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.1.1/Mosaic-Studio-0.1.1-linux-x86_64.AppImage) · [RPM](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.1.1/Mosaic-Studio-0.1.1-linux-x86_64.rpm) · [DEB](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.1.1/Mosaic-Studio-0.1.1-linux-x86_64.deb) · [Archive](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.1.1/Mosaic-Studio-0.1.1-linux-x86_64.tar.gz) | Launch the AppImage or install a package and open **Mosaic Studio**. |
 
-The Linux worker targets NVIDIA **sm_86**, including the RTX 3060. It requires glibc 2.43+, a compatible C++ runtime, CUDA 13 libraries, Python 3 and a systemd user session. On Windows, install the current Vulkan driver for your GPU and the Microsoft Visual C++ x64 runtime. The macOS package targets arm64. The desktop downloads are unsigned and the Mac app is not notarized. See the [release files and checksums](https://github.com/fazin-ahamed/Mosaic/releases/tag/v0.1.0).
+**Windows** includes both workers. **Preferences → GPU backend → Auto** tries CUDA first and chooses Vulkan if the CUDA worker cannot list an NVIDIA device. You can also select either backend yourself. The CUDA 12.9 build includes the GTX 1060 target. Install your GPU driver and the Microsoft Visual C++ x64 runtime. A separate CUDA toolkit is unnecessary.
+
+**Linux** targets NVIDIA **sm_86**, including the RTX 3060. All formats need glibc 2.43+, CUDA 13 libraries, Python 3.11+ and a systemd user session. Portable archives need the entire extracted folder. The packages have no publisher signature and the Mac app is not notarized. Check the [release files and checksums](https://github.com/fazin-ahamed/Mosaic/releases/tag/v0.1.1).
 
 ## Your first conversation
 
