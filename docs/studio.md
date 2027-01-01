@@ -87,7 +87,20 @@ Use `--inspect path/to/model.gguf` to read metadata and verify a file. Use `--sm
 
 The [native jobs](https://github.com/fazin-ahamed/Mosaic/actions/runs/53191215000) build the UI, run Rust tests, inspect a miniature GGUF and build the Vulkan and Metal workers. The [Windows CUDA job](https://github.com/fazin-ahamed/Mosaic/actions/runs/53190418095) uses the pinned Windows toolkit. Hardware-specific memory use, long-context retrieval and output quality still need testing on physical Mac and Windows GPUs.
 
-The previous 0.1.0 Linux archive ran both the Qwen2.5 starter and Qwen4 Unified on an RTX 3060. Each answered the arithmetic smoke test correctly and released its worker. The Unified run used the 8K Balanced profile, peaked at 4.253 GiB of cgroup memory and recorded zero worker swap. Shard verification and a paced cold load took several minutes. These are startup and generation checks, independent of the speculative benchmark.
+The 0.1.1 AppImage ran the Qwen2.5 starter on an RTX 3060. It matched all three cache trials, answered the arithmetic smoke test correctly and released the worker. The worker cgroup peaked at 0.701 GiB with zero swap. The RPM and DEB were installed and removed in isolated roots with dependency checks skipped. Their desktop entries passed validation, and their payloads matched the extracted AppImage. These checks cover startup and packaging. They do not measure sustained throughput.
+
+The earlier 0.1.0 Linux archive also ran Qwen4 Unified on the RTX 3060. That run used the 8K Balanced profile, peaked at 4.253 GiB of cgroup memory and recorded zero worker swap. Shard verification and a paced cold load took several minutes.
+
+### Rebuild the downloads
+
+Run [Studio installer](../.github/workflows/installers.yml) with the successful Native Studio run ID and the desired OS. Windows also takes the Native Windows CUDA run ID. The workflow verifies each artifact digest before packaging. The [Mac job](https://github.com/fazin-ahamed/Mosaic/actions/runs/53192979457) mounts the disk image, validates the bundle and runs the Metal worker from the mounted volume. The [Windows job](https://github.com/fazin-ahamed/Mosaic/actions/runs/53194995341) installs the app, checks the Start menu shortcut, starts both workers with `--version` and uninstalls the app.
+
+On Linux, place the native Studio ZIP in `inputs/studio-ubuntu-24.04.zip` and the nine files matching [the runtime manifest](../studio/msc-dist.sha256) in `inputs/linux-runtime`. Use a fresh output directory. The packaging script needs desktop-file-utils, rpmbuild, dpkg-deb, mksquashfs and the [x86-64 AppImage type 2 runtime](https://github.com/AppImage/type2-runtime/commit/fedfad51acc2860b2916a1eef32ba4a500ff31ef) built at `fedfad5`. It checks the runtime digest before use.
+
+```sh
+python3 scripts/package_studio.py linux inputs dist --llama /path/to/matching/llama.cpp
+bash scripts/packaging/linux.sh dist /path/to/runtime-x86_64
+```
 
 The [packager](../scripts/package_studio.py) consumes verified workflow ZIPs and a relocated Linux CUDA runtime. The [relocator](../studio/linux_bundle.py) checks the original manifest, removes machine-specific runtime search paths and prints the new manifest. The Linux worker is a pinned development build. Building that exact CUDA overlay from an empty checkout still requires the matching upstream build tree.
 
