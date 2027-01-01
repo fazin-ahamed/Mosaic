@@ -24,7 +24,7 @@ mv "$app/Contents/MacOS/runtime" "$resources/"
 ln -s ../Resources/runtime "$app/Contents/MacOS/runtime"
 worker="$resources/runtime/macos/build-unified-metal/bin/llama-server"
 for binary in "$worker" "$app/Contents/MacOS/mosaic-studio"; do
-    lipo -verify_arch arm64 "$binary"
+    lipo "$binary" -verify_arch arm64
 done
 # Ad hoc signing provides local integrity only. No publisher identity or notarization.
 codesign --force --sign - --timestamp=none "$worker"
