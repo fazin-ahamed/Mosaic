@@ -38,9 +38,11 @@ Choose the download for your machine. Studio starts its own local worker. You do
 
 For **Qwen4-35B-A3B MSC Unified**, keep both original shards together. Select either shard and let Studio check both SHA-256 hashes. The files total 31.15 GiB on disk. Repacking or renaming another quantization will not make it compatible.
 
-## Work with Agent
+## Use tools in a chat
 
-Continue a conversation, queue the next request and review tool calls in the same thread. Choose a project folder to give the agent access to files. Reads ask for permission by default. Reviewed writes, undo and sandboxed tests are Linux features in this release.
+Open **Chat only** beside the model name. Choose **Ask first**, **Read only**, **Full access** or **Custom rules** in the same conversation. Attach a project folder to enable file tools. Studio includes the host operating system and architecture in its instructions to the model.
+
+**Full access** lets the model use supported tools in the selected project without approval, including overwriting small text files and running sandboxed Python tests on Linux. Choose a trusted project. You can inspect the steps and undo writes from the conversation. Switch back to **Chat only** to stop new tool calls.
 
 Studio stores conversations, drafts, tool output and undo data in a local plain-text library. Set `MOSAIC_HOME` to choose a different location. Downloading models contacts Hugging Face. Local inference uses a loopback worker with a temporary access key.
 
@@ -48,7 +50,7 @@ Studio stores conversations, drafts, tool output and undo data in a local plain-
 
 Open **My models → Qwen4 35B A3B → Optimize for → DFlash2**. The binary packages include a [240 MB draft model](https://huggingface.co/gufo-org/Qwen4-35B-A3B-DFlash2-GGUF/tree/66d7eb473e4a26ce6331e7cf78a2551b439e341a). It proposes up to three tokens at a time for Unified to verify. You can choose 8K, 16K, 32K, 64K or 128K if memory allows.
 
-DFlash2 is experimental and uses greedy decoding. Output can differ from Balanced. Tool use switches to Balanced. Other GGUFs use standard decoding because the draft depends on Qwen4's internal layers. The earlier Linux research benchmark uses a different verifier.
+DFlash2 is experimental and uses greedy decoding. Output can differ from Balanced. Tools use the loaded worker. Other GGUFs use standard decoding because the draft depends on Qwen4's internal layers. The earlier Linux research benchmark uses a different verifier.
 
 The [benchmark report](https://github.com/fazin-ahamed/Mosaic/blob/main/docs/performance.md) lists the hardware, memory limits, exact comparisons and time spent restoring long contexts. A 128K window is a capacity setting. Throughput depends on how much of that window is occupied, the prompt, the model and the available cache.
 

@@ -382,7 +382,7 @@ impl Studio {
                     ),
             );
         }
-        if t.agent {
+        if t.agent || t.project.is_some() {
             let name = t.project.as_ref().map(|p| {
                 p.file_name()
                     .unwrap_or_default()
@@ -390,7 +390,7 @@ impl Studio {
                     .into_owned()
             });
             foot = foot
-                .when(t.turns.is_empty(), |d| {
+                .when(t.project.is_none(), |d| {
                     d.child(
                         click("project", p.hover, cx, move |s, w, cx| {
                             s.picker(true, Some(i), w, cx)
@@ -408,7 +408,7 @@ impl Studio {
                         ),
                     )
                 })
-                .when(!t.turns.is_empty(), |d| {
+                .when(t.project.is_some(), |d| {
                     d.child(ico("folder", 14., p.muted)).child(
                         txt(name.unwrap_or_else(|| "No folder".into()), 12., p.sub).truncate(),
                     )
@@ -487,8 +487,16 @@ impl Studio {
         if self.menu == Menu::Mode {
             let mut m = p.card().shadow_lg().p_1();
             for (k, (label, detail)) in [
-                ("Ask first", "Review every file and test request"),
-                ("Look only", "Allow reads, disable edits and tests"),
+                ("Chat only", "Reply without running tools"),
+                ("Ask first", "Review file access and available tests"),
+                (
+                    "Read only",
+                    "Allow reads and calculations, disable edits and tests",
+                ),
+                (
+                    "Full access",
+                    "Allow all supported tools in this project without asking",
+                ),
                 ("Custom rules", "Set each tool individually"),
             ]
             .into_iter()
@@ -496,22 +504,36 @@ impl Studio {
             {
                 m = m.child(p.item(
                     format!("mode{k}"),
-                    "shield-check",
+                    if k == 0 {
+                        "message-circle"
+                    } else {
+                        "shield-check"
+                    },
                     label,
                     detail,
                     cx,
                     move |s, w, cx| {
                         s.menu = Menu::None;
-                        if k == 2 {
-                            s.go(Page::Tools(i), w, cx)
-                        } else {
-                            let rules = &mut s.book.threads[i].rules;
-                            *rules = tools::Rules::default();
-                            if k == 1 {
-                                rules.read = Policy::Allow;
-                                rules.write = Policy::Off;
-                            }
-                            s.save()
+                        if s.busy() {
+                            s.notice =
+                                "Finish the current request before changing permissions.".into();
+                            return;
+                        }
+                        if k == 4 {
+                            s.go(Page::Tools(i), w, cx);
+                            return;
+                        }
+                        let t = &mut s.book.threads[i];
+                        t.agent = k != 0;
+                        t.rules = match k {
+                            2 => tools::Rules::read_only(),
+                            3 => tools::Rules::full(),
+                            _ => tools::Rules::default(),
+                        };
+                        let choose = k == 3 && t.project.is_none();
+                        s.save();
+                        if choose {
+                            s.picker(true, Some(i), w, cx)
                         }
                     },
                 ))
@@ -578,32 +600,30 @@ impl Studio {
         )
         .child(ico("chevrons-up-down", 13., p.muted));
         let mut bar = row().gap_1();
+        let mode = if !t.agent {
+            "Chat only"
+        } else if t.rules == tools::Rules::full() {
+            "Full access"
+        } else if t.rules == tools::Rules::read_only() {
+            "Read only"
+        } else if t.rules == tools::Rules::default() {
+            "Ask first"
+        } else {
+            "Custom"
+        };
+        bar = bar
+            .child(
+                click("permission", p.hover, cx, |s, _, _| {
+                    s.toggle_menu(Menu::Mode)
+                })
+                .px_2()
+                .h(px(32.))
+                .child(ico("shield-check", 15., p.sub))
+                .child(txt(mode, 12.5, p.sub))
+                .child(ico("chevrons-up-down", 13., p.muted)),
+            )
+            .child(model);
         if t.agent {
-            let mode = if t.rules.write == Policy::Off
-                && t.rules.tests == Policy::Off
-                && t.rules.read == Policy::Allow
-            {
-                "Look only"
-            } else if t.rules.read == Policy::Ask
-                && t.rules.write == Policy::Ask
-                && t.rules.tests == Policy::Off
-            {
-                "Ask first"
-            } else {
-                "Custom"
-            };
-            bar = bar
-                .child(
-                    click("permission", p.hover, cx, |s, _, _| {
-                        s.toggle_menu(Menu::Mode)
-                    })
-                    .px_2()
-                    .h(px(32.))
-                    .child(ico("shield-check", 15., p.sub))
-                    .child(txt(mode, 12.5, p.sub))
-                    .child(ico("chevrons-up-down", 13., p.muted)),
-                )
-                .child(model);
             let enabled = ["read", "list", "write", "tests", "calculate"]
                 .into_iter()
                 .filter(|tool| t.rules.policy(tool, t.project.is_some()) != Policy::Off)
@@ -617,8 +637,6 @@ impl Studio {
                 .child(ico("wrench", 15., p.muted))
                 .child(txt(enabled.to_string(), 12.5, p.sub)),
             );
-        } else {
-            bar = bar.child(model)
         }
         bar = bar.child(spacer());
         if let Some(e) = &self.engine

@@ -106,7 +106,7 @@ struct Studio {
     serial: u64,
     queue: VecDeque<(usize, String)>,
     last_chat: Option<usize>,
-    last_agent: Option<usize>,
+    warm_disk: bool,
     resume: Option<usize>,
     show_turns: usize,
 }
@@ -203,8 +203,7 @@ impl Studio {
         } else {
             Page::Library
         };
-        let last_chat = book.threads.iter().rposition(|t| !t.agent);
-        let last_agent = book.threads.iter().rposition(|t| t.agent);
+        let last_chat = book.threads.len().checked_sub(1);
         let studio = crate::studio_dir();
         let root = studio.parent().unwrap();
         let sample = root.join("models/qwen2.5-0.5b-instruct-q4_k_m.gguf");
@@ -248,7 +247,7 @@ impl Studio {
             serial: 0,
             queue: VecDeque::new(),
             last_chat,
-            last_agent,
+            warm_disk: false,
             resume: None,
             show_turns: 32,
         };
@@ -266,6 +265,11 @@ impl Studio {
                 }) else {
                     break;
                 };
+                let warm_disk = cfg!(target_os = "linux")
+                    && cx
+                        .background_executor()
+                        .spawn(async { model::storage_at_limit(64000, 82000) })
+                        .await;
                 let sample = if watch {
                     Some(
                         cx.background_executor()
@@ -277,6 +281,10 @@ impl Studio {
                 };
                 if weak
                     .update(cx, |s, cx| {
+                        if s.warm_disk != warm_disk {
+                            s.warm_disk = warm_disk;
+                            cx.notify();
+                        }
                         if let Some(message) = s
                             .engine
                             .as_ref()
@@ -388,7 +396,7 @@ impl Studio {
                 .is_some_and(|e| e.config.is_some() && !e.stopped())
         {
             self.notice =
-                "Finish pending work and unload the model in Devices before switching.".into();
+                "Finish pending work and click Unload in the title bar before switching.".into();
             return;
         }
         if self.engine.as_ref().is_some_and(|e| e.config.is_some()) {
@@ -448,7 +456,7 @@ impl Studio {
             Page::Memory(_) | Page::Files(_) => (3, 2),
             Page::Setup(_) => (2, 2),
             Page::Tools(_) => (2, 1),
-            Page::Chat(i) => (1, self.book.threads[i].agent as i32),
+            Page::Chat(_) => (1, 0),
             Page::Library => (1, 2),
             Page::Add => (1, 3),
             Page::Compare => (1, 4),
@@ -470,21 +478,9 @@ impl Studio {
         self.scroll = ScrollHandle::new();
         if let Page::Chat(i) = p {
             let t = &self.book.threads[i];
-            if t.agent {
-                self.last_agent = Some(i)
-            } else {
-                self.last_chat = Some(i)
-            }
+            self.last_chat = Some(i);
             self.input.update(cx, |a, cx| {
-                a.set_placeholder(
-                    if t.agent {
-                        "Describe a task…"
-                    } else {
-                        "Type a message…"
-                    },
-                    w,
-                    cx,
-                );
+                a.set_placeholder("Message or describe a task…", w, cx);
                 a.set_value(t.draft.clone(), w, cx);
                 a.focus(w, cx);
             });
@@ -524,12 +520,8 @@ impl Studio {
             self.switch(p, w, cx)
         }
     }
-    fn thread(&mut self, agent: bool, new: bool, w: &mut Window, cx: &mut Context<Self>) {
-        let existing = if agent {
-            self.last_agent
-        } else {
-            self.last_chat
-        };
+    fn thread(&mut self, new: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let existing = self.last_chat;
         self.snapshot(cx);
         let i = if let Some(existing) = existing.filter(|&i| {
             let t = &self.book.threads[i];
@@ -537,10 +529,7 @@ impl Studio {
         }) {
             existing
         } else {
-            self.book.threads.push(Thread {
-                agent,
-                ..Default::default()
-            });
+            self.book.threads.push(Thread::default());
             self.book.threads.len() - 1
         };
         self.go(Page::Chat(i), w, cx)
@@ -564,8 +553,9 @@ impl Studio {
                 match result {
                     Ok(Ok(Some(p))) if !p.is_empty() => {
                         if let Some(i) = thread {
-                            if s.book.threads[i].turns.is_empty() {
+                            if !s.busy() && s.book.threads[i].project.is_none() {
                                 s.book.threads[i].project = Some(p[0].clone());
+                                s.book.threads[i].agent = true;
                                 s.save();
                             }
                         } else {
@@ -717,11 +707,17 @@ impl Studio {
             Event::Answer(reply, stats) => {
                 let t = &mut self.book.threads[thread.unwrap()];
                 t.usage = stats.total;
-                if !t.agent {
-                    t.current().stats = Some(stats);
+                if stats.limited {
+                    self.notice = "Reply limit reached. Send “continue” to keep going here.".into();
                 }
+                t.current().status = if stats.limited {
+                    "Length limit"
+                } else {
+                    "Done"
+                }
+                .into();
+                t.current().stats = Some(stats);
                 t.current().reply = reply;
-                t.current().status = "Done".into();
             }
             Event::Ask(step) => {
                 let i = thread.unwrap();
@@ -735,9 +731,17 @@ impl Studio {
                 }
                 return;
             }
-            Event::Ran(step) => {
+            Event::Ran(mut step) => {
                 let i = thread.unwrap();
                 let t = &mut self.book.threads[i];
+                if step.call.tool == "write" && !step.applied && step.output.is_empty() {
+                    step.output = match t.project.as_deref() {
+                        Some(path) if t.agent && t.rules.write == Policy::Allow => {
+                            tools::apply(path, &mut step).unwrap_or_else(|e| format!("Failed. {e}"))
+                        }
+                        _ => "Failed. File permission changed. No file saved.".into(),
+                    };
+                }
                 t.usage = step.usage;
                 let turn = t.current();
                 if turn.steps.last().is_some_and(|s| s.output.is_empty()) {
@@ -868,7 +872,12 @@ impl Studio {
         if let Some(i) = self.resume.take() {
             self.go(Page::Chat(i), w, cx)
         } else {
-            self.thread(false, true, w, cx)
+            self.thread(true, w, cx)
+        }
+    }
+    fn toggle_cooling(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        if let Err(err) = model::toggle_storage_pacing() {
+            self.notice = err.to_string();
         }
     }
     fn unload(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -1006,30 +1015,14 @@ impl Studio {
             self.notice = format!("Use a message of at most {kib} KiB.").into();
             return;
         }
-        let tools = current.agent && engine.dflash();
-        if engine.sleeping() || tools {
-            if tools && self.busy() {
-                self.notice = "Finish the current reply before switching to Agent.".into();
-                return;
-            }
-            let previous = if engine.sleeping() {
-                engine.clone()
-            } else {
-                self.engine.take().unwrap()
-            };
+        if engine.sleeping() {
+            let previous = engine.clone();
             let home = self.home.clone();
             self.task(
-                if tools {
-                    "Switching to Balanced for tools"
-                } else {
-                    "Waking Mosaic"
-                },
+                "Waking Mosaic",
                 None,
                 move |tx| async move {
-                    let mut cfg = previous.config.clone().context("Missing model settings")?;
-                    if tools {
-                        cfg.slots = crate::mosaic::BALANCED;
-                    }
+                    let cfg = previous.config.clone().context("Missing model settings")?;
                     previous.release().await?;
                     let e = Engine::start(cfg, &home, |label| {
                         ensure!(!tx.is_closed(), "Cancelled");
@@ -1117,6 +1110,11 @@ impl Studio {
                             let _ = tx.try_send(Event::Delta(s));
                         }
                     }).await?;
+                    if schema.is_some() && stats.limited {
+                        ensure!(attempt == 0, "The proposed change was too long. No partial action ran. Ask for one smaller file at a time.");
+                        messages.push(serde_json::json!({"role":"user","content":"The previous object exceeded the reply limit. Return one short complete action. For code, write one minimal file under 1500 tokens."}));
+                        continue;
+                    }
                     if schema.is_none() {
                         return Ok(Event::Answer(output, stats));
                     }
@@ -1151,11 +1149,15 @@ impl Studio {
                     let ask = rules.policy(&call.tool, root.is_some()) == Policy::Ask;
                     let mut step = Step::pending(call);
                     step.usage = stats.total;
-                    if ask {
+                    if ask || step.call.tool == "write" {
                         if let Some(path) = &root {
                             tools::preview(path, &mut step)?;
                         }
-                        return Ok(Event::Ask(step));
+                        if ask {
+                            return Ok(Event::Ask(step));
+                        }
+                        // Commit on the UI event that stores the undo record.
+                        return Ok(Event::Ran(step));
                     }
                     step.output = tools::run(root.as_deref(), &mut step)
                         .await

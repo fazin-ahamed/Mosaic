@@ -151,14 +151,19 @@ impl Thread {
     }
     pub fn prompt(&self) -> Result<(Vec<Value>, Option<Value>)> {
         ensure!(!self.turns.is_empty(), "Empty thread");
-        let mut messages = vec![];
+        let mut system = format!(
+            "Mosaic Studio on {} ({}). Use commands and paths appropriate to this operating system. ",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        );
         let schema = if self.agent {
             let (text, schema) = self.rules.definition(self.project.is_some());
-            messages.push(json!({"role":"system","content":text}));
+            system.push_str(&text);
             Some(schema)
         } else {
             None
         };
+        let mut messages = vec![json!({"role":"system","content":system})];
         for turn in &self.turns {
             if matches!(turn.status.as_str(), "Undone" | "Unsent") {
                 continue;
@@ -194,6 +199,32 @@ impl Thread {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn changing_tools_keeps_the_same_history_and_host() {
+        let mut t = Thread::default();
+        t.turns.push(Turn {
+            question: "Keep the current project".into(),
+            reply: "OK".into(),
+            ..Default::default()
+        });
+        let (plain, schema) = t.prompt().unwrap();
+        assert!(schema.is_none());
+        assert!(
+            plain[0]["content"]
+                .as_str()
+                .unwrap()
+                .contains(std::env::consts::OS)
+        );
+        t.agent = true;
+        t.rules = Rules::full();
+        let (tools, schema) = t.prompt().unwrap();
+        assert_eq!(tools[1], plain[1]);
+        assert!(!schema.unwrap().to_string().contains("write"));
+        t.project = Some("project".into());
+        assert!(t.prompt().unwrap().1.unwrap().to_string().contains("write"));
+        t.agent = false;
+        assert_eq!(t.prompt().unwrap().0, plain);
+    }
     #[test]
     fn resumes_without_replaying_actions() {
         let root = tempfile::tempdir().unwrap();

@@ -45,6 +45,8 @@ pub fn median(mut x: [u64; 3]) -> u64 {
 
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 pub struct Stats {
+    #[serde(default)]
+    pub limited: bool,
     pub total: u64,
     pub completion: u64,
     pub first_ms: Option<u64>,
@@ -235,6 +237,9 @@ pub fn guarded_worker(args: &[String]) -> Result<()> {
     .arg(model);
     let ready = PathBuf::from(std::env::var_os("H2_OUTPUT_DIR").context("Missing run directory")?)
         .join("ready");
+    if let Some(home) = ready.ancestors().nth(3) {
+        model::set_storage_home(home);
+    }
     let mut loading = args[6].starts_with("msc-");
     let mapped = args[6]
         .strip_prefix("msc-")
@@ -259,13 +264,14 @@ pub fn guarded_worker(args: &[String]) -> Result<()> {
         if !loading {
             // A file-backed expert bank can fault in many pages on the first
             // prompt. Pace hot bursts before they trip the hard thermal stop.
-            if mapped && model::storage_at_limit(64000, 82000) {
+            if mapped && model::pace_storage() && model::storage_at_limit(64000, 82000) {
                 let pid = Pid::from_child(&child);
                 if kill_process(pid, Signal::STOP).is_ok() {
                     let start = Instant::now();
                     while lease.exists()
                         && parent.exists()
                         && !model::too_hot()
+                        && model::pace_storage()
                         && model::storage_at_limit(62000, 81000)
                         && start.elapsed() < Duration::from_secs(5)
                     {
@@ -915,9 +921,13 @@ impl Engine {
         tools: Option<Value>,
         mut emit: impl FnMut(String),
     ) -> Result<(String, Stats)> {
-        let mut body = json!({"model":self.name,"messages":messages,"temperature":0.2,"max_tokens":512,"stream":true,"stream_options":{"include_usage":true}});
+        let max_tokens = if self.ctx == 0 {
+            4096
+        } else {
+            (self.ctx / 2).clamp(512, 8192)
+        };
+        let mut body = json!({"model":self.name,"messages":messages,"temperature":0.2,"max_tokens":max_tokens,"stream":true,"stream_options":{"include_usage":true}});
         if self.dflash() {
-            ensure!(tools.is_none(), "Use Balanced for tool calls.");
             body["temperature"] = json!(0);
         }
         if self.config.as_ref().is_some_and(|c| c.model.unified) {
@@ -926,7 +936,14 @@ impl Engine {
         } else if self.config.is_some() {
             body["cache_prompt"] = json!(cache);
         }
-        if let Some(schema) = tools {
+        // The packaged worker supports constrained generation in the same
+        // session. The research worker relies on strict local parsing instead.
+        if let Some(schema) = tools
+            && !self
+                .config
+                .as_ref()
+                .is_some_and(|c| matches!(c.slots, mosaic::DFLASH | mosaic::PAGED))
+        {
             body["response_format"] = json!({"type":"json_schema","json_schema":{"name":"step","strict":true,"schema":schema}});
         }
         let start = Instant::now();
@@ -962,9 +979,15 @@ impl Engine {
                     continue;
                 };
                 if data.trim() == "[DONE]" {
+                    stats.limited = finish.as_deref() == Some("length");
                     ensure!(
-                        finish.as_deref() == Some("stop") && !out.trim().is_empty(),
-                        "Incomplete reply ({finish:?}). Continue in the same thread."
+                        stats.limited || finish.as_deref() == Some("stop"),
+                        "The model stopped before finishing. Continue in this thread."
+                    );
+                    ensure!(
+                        !out.trim().is_empty()
+                            || stats.limited && body.get("response_format").is_some(),
+                        "The model returned no text. Try a shorter request."
                     );
                     stats.elapsed_ms = start.elapsed().as_millis() as u64;
                     return Ok((out, stats));
@@ -1112,6 +1135,18 @@ mod tests {
             }
         });
         port
+    }
+    #[tokio::test]
+    async fn length_stop_preserves_text_instead_of_discarding_the_turn() {
+        let port = mock(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"part 1\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n",
+        );
+        let (reply, stats) = Engine::connect(port).await.unwrap()[0]
+            .stream(vec![], false, None, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(reply, "part 1");
+        assert!(stats.limited);
     }
     #[tokio::test]
     async fn streams_unicode_and_rejects_incomplete_replies() {

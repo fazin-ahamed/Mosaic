@@ -339,7 +339,7 @@ impl Pressure {
         ctx == LONG && self.free < 1536 * MIB
     }
     pub fn should_sleep(self, prev: Option<Self>, idle: std::time::Duration) -> bool {
-        idle.as_secs() >= 120 || (idle.as_secs() >= 5 && self.busy(prev.unwrap_or(self)))
+        idle.as_secs() >= 15 * 60 || (idle.as_secs() >= 5 && self.busy(prev.unwrap_or(self)))
     }
     pub fn busy(self, prev: Self) -> bool {
         self.available < 11 * GIB
@@ -517,8 +517,8 @@ mod tests {
             ..Pressure::default()
         };
         let sleep = |p: Pressure, secs| p.should_sleep(Some(ok), Duration::from_secs(secs));
-        assert!(!sleep(ok, 119));
-        assert!(sleep(ok, 120));
+        assert!(!sleep(ok, 899));
+        assert!(sleep(ok, 900));
         assert!(sleep(
             Pressure {
                 available: 10 * GIB,

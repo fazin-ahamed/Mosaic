@@ -58,7 +58,16 @@ Choose **Balanced** and start with 8K. Larger windows increase memory demand. Op
 
 Open the verified pair and select **Optimize for → DFlash2 → Open chat**. Studio checks the included draft's SHA-256 and verifies its initialization in the local worker. If the check fails, reinstall the complete package or choose Balanced. No separate server or draft download is needed in a binary install.
 
-DFlash2 supports the 8K, 16K, 32K, 64K and 128K setup choices. It uses greedy chat, keeps prompt caching off and can answer differently from Balanced. The bundled draft uses intermediate features of Qwen4 35B A3B. Other GGUF models use their own metadata, tokenizer and standard worker. Agent tool requests use Balanced.
+DFlash2 supports the 8K, 16K, 32K, 64K and 128K setup choices. It uses greedy chat, keeps prompt caching off and can answer differently from Balanced. The bundled draft uses intermediate features of Qwen4 35B A3B. Other GGUF models use their own metadata, tokenizer and standard worker. Changing tool permissions keeps the current model and context window loaded.
+
+### Chat and tool permissions
+
+Use the permissions control beside the model in the composer. Existing Chat and Agent histories appear together. Changing permissions preserves the conversation. Add a project by dropping a folder into the chat or using **Choose project**. Start a new chat for another folder.
+
+- **Chat only** disables new tool calls. **Ask first** prompts before a file operation or a supported test.
+- **Read only** permits listing and reading files and using the calculator.
+- **Full access** allows all supported project tools automatically. This includes file replacement and, on Linux, sandboxed Python test discovery. Keep sensitive files out of the chosen folder. The model has no arbitrary shell tool.
+- **Custom rules** lets you choose Off, Ask or Allow for each available tool. The tool list follows the host platform. File edits retain a before-image for undo and check for intervening changes.
 
 ### Memory and unloading
 
@@ -68,6 +77,8 @@ Click **Unload** in the title bar to release a local worker. With an external se
 
 - Linux caps the worker at the smaller of the requested limit and available RAM minus 10 GiB. Auto requests 10 GiB. At 80% of the cap Linux starts reclaiming pages. A 4 GiB cap therefore gives a 3.2 GiB working budget if enough RAM is available. The cap includes file cache and excludes the Studio interface. **Low RAM** maps expert weights on demand and uses the 6 GiB GPU profile. Expect more disk reads. The estimate for mapped weights is a startup minimum.
 - Windows and macOS reserve 2 GiB for the system. A manual limit stops the worker when its sampled resident memory exceeds the setting. The 250 ms sampling interval allows brief overshoots. Dedicated video memory is separate. The native worker chooses layer placement at launch.
+
+On Linux, Studio can slow verification and mapped reads while the drive is hot. The warning offers **Don't slow down again**. Turn pacing back on in **Preferences → Storage**. The emergency cutoff remains active. The Unified idle timeout is 15 minutes. System memory pressure can still release a model sooner.
 
 ## Build the native app
 
@@ -98,7 +109,7 @@ cargo build --release --locked --manifest-path studio/Cargo.toml
 
 Use `--inspect path/to/model.gguf` to read metadata and verify a file. Use `--smoke path/to/model.gguf --gpu` for an actual short arithmetic generation. A successful smoke run displays the answer 9 and releases the worker. Mac and Windows source users can pass those arguments through their launcher.
 
-Use `--check-dflash` to verify the installed draft offline. Use `--smoke path/to/first-shard.gguf --dflash --ram-gib 4` to exercise generation with a 4 GiB worker limit on a compatible Linux host. Omit the limit for Auto. The test streams an arithmetic answer, then checks actual proposed and accepted counts on a second prompt. Linux `--low-ram` selects the separate serial profile. Development-only `--dflash --research` and `--dflash --paged` require the original research assets.
+Use `--check-dflash` to verify the installed draft offline. Use `--smoke path/to/first-shard.gguf --dflash --ram-gib 4` to exercise generation with a 4 GiB worker limit on a compatible Linux host. Omit the limit for Auto. The test streams an arithmetic answer, then checks draft acceptance and a calculator tool request on the same worker. Linux `--low-ram` selects the separate serial profile. Development-only `--dflash --research` and `--dflash --paged` require the original research assets.
 
 ## Verification and release packaging
 
@@ -121,4 +132,4 @@ bash scripts/packaging/linux.sh dist /path/to/runtime-x86_64
 
 The [packager](../scripts/package_studio.py) consumes verified workflow ZIPs and a relocated Linux CUDA runtime. The [relocator](../studio/linux_bundle.py) checks the original manifest, removes machine-specific runtime search paths and prints the new manifest. The Linux worker is a pinned development build. Building that exact CUDA overlay from an empty checkout still requires the matching upstream build tree.
 
-Agent file writes and sandboxed test runs are Linux-only. Keep sensitive project files outside any folder you grant to the agent. Uninstalling the executable leaves your model library, drafts and history in the local application-data directory unless you remove them separately.
+Sandboxed Python test execution requires Linux with bubblewrap and user namespaces. Keep sensitive project files outside any folder you grant to the agent. Uninstalling the executable leaves your model library, drafts and history in the local application-data directory unless you remove them separately.

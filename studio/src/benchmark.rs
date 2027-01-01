@@ -90,8 +90,18 @@ pub async fn smoke_draft(engine: Engine) -> Result<()> {
                     .ends_with("38"),
             "DFlash2 verification probe failed: {proposed} proposed, {accepted} accepted"
         );
+        // Exercise the tool schema on the exact same authenticated session.
+        let rules = crate::tools::Rules::default();
+        let (instruction, schema) = rules.definition(false);
+        let (text, stats) = engine.stream(vec![json!({"role":"system","content":instruction}),
+            json!({"role":"user","content":"Call calculate with the expression 17 * 23. Do not answer directly."})],
+            false, Some(schema), |_| {}).await?;
+        let call = crate::tools::parse(&text, &rules, false)?;
+        ensure!(!stats.limited && call.tool == "calculate", "Expected a complete calculator action");
+        let mut step = crate::tools::Step::pending(call);
+        ensure!(crate::tools::run(None, &mut step).await? == "391", "Incorrect tool arguments");
         Ok(
-            json!({"proposed":proposed,"accepted":accepted,"timings":t,"request_s":seconds,
+            json!({"proposed":proposed,"accepted":accepted,"timings":t,"request_s":seconds,"same_session_calculator":true,
             "matches_balanced":c.matches(&input, &r, &c.output_hash)?}),
         )
     }

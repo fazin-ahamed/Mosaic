@@ -318,7 +318,7 @@ pub fn digest_file(file: &mut File, mut progress: impl FnMut(u64) -> Result<()>)
     loop {
         if chunks % 128 == 0 {
             // Pace large sequential reads before the hard thermal stop.
-            if large && storage_at_limit(64000, 83000) {
+            if large && pace_storage() && storage_at_limit(64000, 83000) {
                 let start = std::time::Instant::now();
                 while !ready_to_load() {
                     ensure!(
@@ -585,7 +585,26 @@ pub fn too_hot() -> bool {
 
 // Allow the drive to cool between a full shard verification and GPU upload.
 pub fn ready_to_load() -> bool {
-    !storage_at_limit(62000, 80000)
+    !pace_storage() || !storage_at_limit(62000, 80000)
+}
+
+// The UI and the guarded worker share this per-library preference. Never
+// consult it for the hard thermal cutoff, including during verification.
+static SKIP_EARLY: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+pub fn set_storage_home(home: &Path) {
+    let _ = SKIP_EARLY.set(home.join("skip-early-cooling"));
+}
+pub fn pace_storage() -> bool {
+    !SKIP_EARLY.get().is_some_and(|p| p.is_file())
+}
+pub fn toggle_storage_pacing() -> Result<()> {
+    let marker = SKIP_EARLY.get().context("No local preferences directory")?;
+    if pace_storage() {
+        File::create_new(marker)?;
+    } else {
+        fs::remove_file(marker)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn storage_at_limit(composite: u32, sensor: u32) -> bool {

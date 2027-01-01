@@ -52,6 +52,7 @@ fn main() -> Result<()> {
             .context("Set MOSAIC_HOME to a writable data folder")?,
     )?;
     std::fs::create_dir_all(&home)?;
+    model::set_storage_home(&home);
     if matches!(
         args.get(1).map(String::as_str),
         Some("--inspect" | "--smoke" | "--benchmark" | "--qualify-128k")

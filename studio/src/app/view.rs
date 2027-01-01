@@ -363,10 +363,8 @@ impl Studio {
             Page::Chat(i) | Page::Tools(i) => Some(i),
             _ => None,
         };
-        let agent = thread.is_some_and(|i| self.book.threads[i].agent);
         for (name, icon, page, selected) in [
-            ("Chat", "message-circle", None, thread.is_some() && !agent),
-            ("Agent", "bot", None, agent),
+            ("Chat", "message-circle", None, thread.is_some()),
             (
                 "My models",
                 "boxes",
@@ -395,7 +393,7 @@ impl Studio {
                     if let Some(pg) = page {
                         s.go(pg, w, cx)
                     } else {
-                        s.thread(name == "Agent", false, w, cx)
+                        s.thread(false, w, cx)
                     }
                 })
                 .flex_none()
@@ -411,7 +409,7 @@ impl Studio {
                         .flex_none()
                         .child(ico(icon, 18., if selected { p.mark() } else { c }))
                         .when(
-                            name == "Agent" && self.book.threads.iter().any(Thread::waiting),
+                            name == "Chat" && self.book.threads.iter().any(Thread::waiting),
                             |d| {
                                 d.child(
                                     dot(p.warn)
@@ -448,7 +446,7 @@ impl Studio {
                     .child(spacer())
                     .when(thread.is_some(), |d| {
                         d.child(p.icon("new", "square-pen", cx, move |s, w, cx| {
-                            s.thread(agent, true, w, cx)
+                            s.thread(true, w, cx)
                         }))
                     }),
             );
@@ -459,10 +457,8 @@ impl Studio {
                 .overflow_y_scroll()
                 .gap(px(2.));
             if thread.is_some() {
-                let visible = |t: &Thread| {
-                    t.agent == agent
-                        && (!t.turns.is_empty() || !t.draft.is_empty() || t.project.is_some())
-                };
+                let visible =
+                    |t: &Thread| !t.turns.is_empty() || !t.draft.is_empty() || t.project.is_some();
                 let mut groups = vec![];
                 for t in self.book.threads.iter().rev().filter(|t| visible(t)) {
                     if !groups.contains(&t.project) {
@@ -473,7 +469,7 @@ impl Studio {
                     list = list.child(txt("No threads yet.", 12.5, p.muted).px(px(10.)).py_2());
                 }
                 for folder in groups {
-                    if agent {
+                    if folder.is_some() {
                         list = list.child(
                             row()
                                 .px_2()
@@ -588,27 +584,16 @@ impl Studio {
             Page::Files(_) => ("boxes", "Local files".into()),
             Page::Chat(i) => {
                 let thread = &self.book.threads[i];
-                if thread.agent {
-                    (
-                        "bot",
-                        if thread.turns.is_empty() {
-                            "Agent".into()
-                        } else {
-                            thread.title()
-                        },
-                    )
-                } else {
-                    (
-                        "message-circle",
-                        if thread.turns.is_empty() {
-                            self.engine
-                                .as_ref()
-                                .map_or_else(|| "Chat".into(), |e| e.name.clone())
-                        } else {
-                            thread.title()
-                        },
-                    )
-                }
+                (
+                    "message-circle",
+                    if thread.turns.is_empty() {
+                        self.engine
+                            .as_ref()
+                            .map_or_else(|| "Chat".into(), |e| e.name.clone())
+                    } else {
+                        thread.title()
+                    },
+                )
             }
             Page::Compare => ("chart-no-axes-column", "Compare".into()),
             Page::Settings => ("settings", "Preferences".into()),
@@ -617,7 +602,7 @@ impl Studio {
         };
         let parent = match self.page {
             Page::Setup(_) | Page::Files(_) | Page::Memory(_) => Some(("My models", Page::Library)),
-            Page::Tools(i) => Some(("Agent", Page::Chat(i))),
+            Page::Tools(i) => Some(("Chat", Page::Chat(i))),
             _ => None,
         };
         let mut trail = row().flex_1().pl_2().gap_2().child(ico(icon, 16., p.muted));
@@ -638,18 +623,7 @@ impl Studio {
             && width > 860.
         {
             trail = trail
-                .child(
-                    txt(
-                        if self.book.threads[i].agent {
-                            "Agent"
-                        } else {
-                            "Chat"
-                        },
-                        13.,
-                        p.sub,
-                    )
-                    .font_weight(FontWeight::MEDIUM),
-                )
+                .child(txt("Chat", 13., p.sub).font_weight(FontWeight::MEDIUM))
                 .child(ico("chevron-right", 14., p.muted));
         }
         trail = trail.child(
@@ -794,8 +768,8 @@ impl Studio {
             .child(device.child(ico("chevrons-up-down", 14., p.muted)))
             .when(matches!(self.page, Page::Chat(i) if slim || !self.book.threads[i].turns.is_empty()), |d| {
                 d.child(p.icon("new-thread", "square-pen", cx, |s, w, cx| {
-                    if let Page::Chat(i) = s.page {
-                        s.thread(s.book.threads[i].agent, true, w, cx)
+                    if let Page::Chat(_) = s.page {
+                        s.thread(true, w, cx)
                     }
                 }))
             })
@@ -1334,6 +1308,20 @@ impl Studio {
                             .child(motion),
                     ),
             )
+            .when(cfg!(target_os = "linux"), |d| {
+                d.child(p.section("Storage")).child(p.card().child(p.item(
+                    "disk-pacing",
+                    "hard-drive",
+                    if model::pace_storage() {
+                        "Early slowdown on"
+                    } else {
+                        "Early slowdown off"
+                    },
+                    "Click to toggle. Emergency temperature protection stays on.",
+                    cx,
+                    Studio::toggle_cooling,
+                )))
+            })
             .child(p.section("Connect a local server"))
             .child(
                 p.card()
@@ -1419,7 +1407,7 @@ impl Studio {
             std::env::consts::ARCH
         );
         let guard = if self.book.models.iter().any(|m| m.unified) || self.local_qwen4.is_some() {
-            "Qwen4 checks available memory before loading. DFlash2 uses a small draft model to propose tokens for Unified to check. An idle model releases memory after two minutes or sooner under pressure."
+            "Qwen4 checks available memory before loading. DFlash2 uses a small draft model to propose tokens for Unified to check. An idle model releases memory after 15 minutes or sooner under pressure."
         } else {
             "Standard GGUFs need 12 GiB of available RAM and 7.5 GiB of free NVIDIA memory under the current Linux guard."
         };
@@ -1445,7 +1433,7 @@ impl Studio {
         let t = &self.book.threads[i];
         let d = col().gap_4().child(p.title(
             "Tools and permissions",
-            "Rules apply to this thread. Writes and tests always need confirmation.",
+            "Allow runs a tool without asking. Files stay inside the project attached to this chat.",
         ));
         let mut rules = p.card();
         for (k, (icon, name, hint, value)) in [
@@ -1464,7 +1452,7 @@ impl Studio {
             (
                 "file-pen",
                 "Write files",
-                "Review the old and new content before saving.",
+                "Create or replace small text files. Changes can be undone.",
                 t.rules.write,
             ),
             (
@@ -1479,7 +1467,7 @@ impl Studio {
         {
             let mut pick = setup::segment_group(p);
             for policy in [Policy::Off, Policy::Ask, Policy::Allow] {
-                if k > 1 && policy == Policy::Allow {
+                if k == 3 && !cfg!(target_os = "linux") && policy != Policy::Off {
                     continue;
                 }
                 pick = pick.child(
@@ -1491,6 +1479,13 @@ impl Studio {
                         value == policy,
                         cx,
                         move |s, _, _| {
+                            if s.busy() {
+                                s.notice =
+                                    "Finish the current request before changing permissions."
+                                        .into();
+                                return;
+                            }
+                            s.book.threads[i].agent = true;
                             let r = &mut s.book.threads[i].rules;
                             *match k {
                                 0 => &mut r.calc,
@@ -1642,6 +1637,43 @@ impl Render for Studio {
             .border_1()
             .border_color(p.line)
             .bg(p.base);
+        if self.warm_disk
+            && (self.job.is_some() || self.engine.as_ref().is_some_and(|e| !e.stopped()))
+        {
+            let pacing = model::pace_storage();
+            content = content.child(
+                row()
+                    .flex_none()
+                    .gap_2()
+                    .px_4()
+                    .py_1()
+                    .bg(p.warn.opacity(0.10))
+                    .child(ico("circle-alert", 16., p.warn))
+                    .child(
+                        txt(
+                            if pacing {
+                                "Drive is hot. Mosaic is pacing disk reads."
+                            } else {
+                                "Drive is hot. Emergency protection is still on."
+                            },
+                            13.,
+                            p.fg,
+                        )
+                        .flex_1(),
+                    )
+                    .child(p.link_button(
+                        "heat-choice",
+                        "sliders-horizontal",
+                        if pacing {
+                            "Don't slow down again"
+                        } else {
+                            "Enable slowdown"
+                        },
+                        cx,
+                        Studio::toggle_cooling,
+                    )),
+            );
+        }
         if !self.notice.is_empty() {
             content = content.child(
                 row()
@@ -1791,12 +1823,15 @@ impl Render for Studio {
             .on_drop(cx.listener(|s, files: &ExternalPaths, w, cx| {
                 if let Some(path) = files.paths().first() {
                     if let Page::Chat(i) = s.page
-                        && s.book.threads[i].agent
-                        && s.book.threads[i].turns.is_empty()
                         && path.is_dir()
                     {
-                        s.book.threads[i].project = Some(path.clone());
-                        s.save();
+                        if s.busy() || s.book.threads[i].project.is_some() {
+                            s.notice = "Start a new chat to switch project folders.".into();
+                        } else {
+                            s.book.threads[i].agent = true;
+                            s.book.threads[i].project = Some(path.clone());
+                            s.save();
+                        }
                         cx.notify();
                     } else {
                         s.import(path.clone(), w, cx)
@@ -1824,8 +1859,7 @@ impl Render for Studio {
                     cx.notify()
                 }
                 if k.modifiers.secondary() && k.key == "n" {
-                    let agent = matches!(s.page,Page::Chat(i) if s.book.threads[i].agent);
-                    s.thread(agent, true, w, cx);
+                    s.thread(true, w, cx);
                     cx.stop_propagation()
                 }
             }))
