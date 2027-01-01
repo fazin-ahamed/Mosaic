@@ -150,8 +150,11 @@ impl Studio {
             .filter(|e| !e.stopped())
             .and_then(|e| e.config.as_ref())
             .is_some_and(|c| {
-                c.backend == self.device.backend && c.model == *m && c.ctx == self.ctx
-                    && c.gpu == self.gpu && c.slots == plan.slots
+                c.backend == self.device.backend
+                    && c.model == *m
+                    && c.ctx == self.ctx
+                    && c.gpu == self.gpu
+                    && c.slots == plan.slots
             });
         let (headline, copy) = if loaded {
             (
@@ -346,7 +349,7 @@ impl Studio {
                     cx,
                     move |s, _, _| {
                         s.ctx = n;
-                        if (!matches!(n, 8192 | crate::mosaic::LONG) && s.goal == Goal::DFlash)
+                        if (s.goal == Goal::DFlash && !crate::engine::has_draft_worker(n))
                             || (n == crate::mosaic::LONG && s.goal != Goal::DFlash)
                         {
                             s.goal = Goal::Balanced;
@@ -358,9 +361,7 @@ impl Studio {
             );
         }
         let mut priorities = segment_group(p);
-        let can_draft =
-            m.unified && matches!(self.ctx, 8192 | crate::mosaic::LONG)
-                && crate::engine::has_draft_worker(self.ctx);
+        let can_draft = m.unified && crate::engine::has_draft_worker(self.ctx);
         let drafting = can_draft && self.goal == Goal::DFlash;
         let paged = drafting && self.plan(i).slots == crate::mosaic::PAGED;
         for (g, label, icon) in [
@@ -377,7 +378,7 @@ impl Studio {
             ),
             (Goal::DFlash, "DFlash2", "layers"),
         ] {
-            if (crate::native::ENABLED && m.unified && g != Goal::Balanced)
+            if (crate::native::ENABLED && m.unified && !matches!(g, Goal::Balanced | Goal::DFlash))
                 || (g == Goal::DFlash && !can_draft)
                 || (m.unified
                     && self.ctx == crate::mosaic::LONG
@@ -418,10 +419,10 @@ impl Studio {
             Goal::DFlash if paged => "Greedy chat · Auto cache",
             Goal::DFlash => "Experimental · Greedy chat",
         };
-        let engine = if crate::native::ENABLED && self.gpu {
-            self.device.backend.label()
-        } else if drafting {
+        let engine = if drafting {
             "Mosaic · DFlash2"
+        } else if crate::native::ENABLED && self.gpu {
+            self.device.backend.label()
         } else if m.unified {
             "Mosaic · Expert cache"
         } else if self.gpu {
@@ -471,7 +472,7 @@ impl Studio {
         if self.advanced {
             let mut details = col().p_4().gap_3();
             if drafting {
-                details=details.child(bold(format!("Mosaic CUDA · DFlash2 · {}K",self.ctx/1024),14.,p.fg))
+                details=details.child(bold(format!("Mosaic {} · DFlash2 · {}K",self.device.backend.label(),self.ctx/1024),14.,p.fg))
                     .child(txt("Each step uses the full target vocabulary and all eight selected experts. Sampling and prompt caching are off.",13.,p.sub));
             } else if m.unified && crate::native::ENABLED {
                 details=details.child(bold(format!("Mosaic · {}",self.device.backend.label()),14.,p.fg))
@@ -533,11 +534,12 @@ impl Studio {
             self.plan(i).slots,
         )
         .is_ok();
-        let saved =
-            self.book.trials.iter().any(|t| {
-                t.config.backend == self.device.backend && t.config.model == *m
-                    && t.config.ctx == self.ctx && t.config.gpu == self.gpu
-            });
+        let saved = self.book.trials.iter().any(|t| {
+            t.config.backend == self.device.backend
+                && t.config.model == *m
+                && t.config.ctx == self.ctx
+                && t.config.gpu == self.gpu
+        });
         let note = if compact {
             "0 B to download"
         } else {
@@ -707,7 +709,9 @@ impl Studio {
                     .child(p.pair(name, detail.to_owned())),
             );
         }
-        let detail = if m.unified && crate::native::ENABLED {
+        let detail = if m.unified && plan.slots == crate::mosaic::BUNDLED {
+            "The estimate includes the DFlash2 draft model. Unified checks each proposal before it appears in chat. Mapped weights can use more memory as you chat.".into()
+        } else if m.unified && crate::native::ENABLED {
             "This is the minimum to start. The resident part of the mapped model can grow as you chat. Mosaic stops the worker if available memory stays below 2 GiB.".into()
         } else if m.unified && plan.slots == crate::mosaic::PAGED {
             "The launch estimate includes the draft, verifier and a variable expert cache. Missing weights are read from your original files.".into()

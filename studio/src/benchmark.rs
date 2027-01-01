@@ -58,7 +58,52 @@ async fn sample(e: &Engine, text: &str, limit: u32) -> Result<(String, Value, f6
     ))
 }
 
+// The bundled server reports token counts. Only the research worker exposes
+// target rows and rollback rows for the separate width-one replay check.
+fn draft_counts(t: &Value) -> Result<(u64, u64)> {
+    let proposed = t["draft_n"].as_u64().context("No draft tokens proposed")?;
+    let accepted = t["draft_n_accepted"]
+        .as_u64()
+        .context("Missing accepted count")?;
+    ensure!(
+        proposed > 0 && accepted <= proposed && Some(accepted) <= t["predicted_n"].as_u64(),
+        "Invalid DFlash2 token counts"
+    );
+    Ok((proposed, accepted))
+}
+
+pub async fn smoke_draft(engine: Engine) -> Result<()> {
+    let result = async {
+        let cases: [Case; 14] = serde_json::from_str(include_str!("../benchmarks/unified.json"))?;
+        let c = &cases[5];
+        let (input, r, seconds) = sample(&engine, &c.prompt, c.limit).await?;
+        let t = &r["timings"];
+        let (proposed, accepted) = draft_counts(t)?;
+        ensure!(
+            accepted > 0
+                && r["truncated"] == false
+                && input == c.template_hash
+                && r["content"]
+                    .as_str()
+                    .unwrap_or("")
+                    .trim_end()
+                    .ends_with("38"),
+            "DFlash2 verification probe failed: {proposed} proposed, {accepted} accepted"
+        );
+        Ok(
+            json!({"proposed":proposed,"accepted":accepted,"timings":t,"request_s":seconds,
+            "matches_balanced":c.matches(&input, &r, &c.output_hash)?}),
+        )
+    }
+    .await;
+    finish(engine, result).await
+}
+
 async fn measure(e: &Engine) -> Result<Value> {
+    let bundled = e
+        .config
+        .as_ref()
+        .is_some_and(|c| c.slots == crate::mosaic::BUNDLED);
     let cases: [Case; 14] = serde_json::from_str(include_str!("../benchmarks/unified.json"))?;
     let native: [String; 14] = serde_json::from_str(include_str!("../benchmarks/dflash.json"))?;
     sample(
@@ -78,7 +123,19 @@ async fn measure(e: &Engine) -> Result<Value> {
         let ms = t["predicted_ms"].as_f64().context("Missing decode time")?;
         let n = tokens.len();
         let same = c.matches(&input, &r, &c.output_hash)?;
-        if e.dflash() {
+        if bundled {
+            let (draft, kept) = draft_counts(t)?;
+            proposed += draft;
+            accepted += kept;
+            ensure!(
+                same,
+                "Bundled DFlash2 request {} differs from the Balanced reference. Discard this run.",
+                i + 1
+            );
+            if idx == 5 {
+                stream_reference = r["content"].as_str().context("Missing reply")?.to_owned();
+            }
+        } else if e.dflash() {
             let block = &r["speculation"];
             let proposals = block["proposed"]
                 .as_u64()
@@ -156,7 +213,12 @@ async fn measure(e: &Engine) -> Result<Value> {
                 && stats.completion > 1,
             "Stream differs from verified completion"
         );
-        summary["dflash"] = json!({"reference":"native width one","proposed":proposed,"accepted":accepted,
+        let reference = if bundled {
+            "Balanced"
+        } else {
+            "native width one"
+        };
+        summary["dflash"] = json!({"reference":reference,"proposed":proposed,"accepted":accepted,
             "different_from_balanced":different, "stream_checked":true});
     }
     Ok(summary)
@@ -282,6 +344,16 @@ async fn finish(engine: Engine, measured: Result<Value>) -> Result<()> {
     result["run_dir"] = json!(dir);
     println!("{result}");
     Ok(())
+}
+
+#[test]
+fn bundled_counts_require_proposals_and_consistent_acceptance() {
+    let mut t = json!({"draft_n":8, "draft_n_accepted":4,"predicted_n":6});
+    assert_eq!(draft_counts(&t).unwrap(), (8, 4));
+    for bad in [json!(0), json!(3), Value::Null] {
+        t["draft_n"] = bad;
+        assert!(draft_counts(&t).is_err());
+    }
 }
 
 #[test]

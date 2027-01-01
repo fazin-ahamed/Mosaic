@@ -14,13 +14,60 @@ pub const SPEED: u64 = 83;
 pub const DFLASH: u64 = 148;
 // Non-serial profile ID. The worker computes the per-layer slots at admission.
 pub const PAGED: u64 = 149;
+// Separate from the Linux research profiles. This code runs inside each
+// platform's bundled Unified server and never loads the development overlay.
+pub const BUNDLED: u64 = 150;
+pub const DRAFT_FILE: &str = "Qwen4-35B-A3B-DFlash2-Q4_K_M.gguf";
+const DRAFT_SHA256: &str = "a03cca1d7211e663fd032689fe8c128c7d7e8cb47f19632747875fa75cee0cac";
+
+pub fn draft_path() -> PathBuf {
+    crate::studio_dir().join("runtime/dflash2").join(DRAFT_FILE)
+}
+
+pub fn draft_window(ctx: u32) -> bool {
+    matches!(ctx, 8192 | 16384 | 32768 | 65536 | LONG)
+}
+
+pub fn draft_bytes(ctx: u32) -> u64 {
+    // GGUF, temporary buffers and five layers of FP16 draft keys and values.
+    512 * MIB + u64::from(ctx) * 5 * 2 * 256 * 2
+}
+
+pub fn verify_draft(path: &Path) -> Result<()> {
+    ensure!(
+        path.metadata().is_ok_and(|m| m.len() == 240_356_608)
+            && model::digest(path, |_| Ok(()))? == DRAFT_SHA256,
+        "DFlash2 is missing or damaged. Reinstall the full Studio package or choose Balanced."
+    );
+    Ok(())
+}
+
+pub fn configure_draft(cmd: &mut std::process::Command) {
+    cmd.arg("--spec-draft-model").arg(draft_path()).args([
+        "--spec-type",
+        "draft-dflash2",
+        "--spec-draft-n-max",
+        "3",
+        "--spec-draft-ngl",
+        "99",
+        "--temp",
+        "0",
+    ]);
+}
+
+pub fn draft_confirmed(log: &str) -> bool {
+    log.contains("adding speculative implementation 'draft-dflash2'")
+        && log.contains("DFlash target features via")
+        && !log.contains("failed to initialize speculative decoding")
+        && !log.contains("speculative decoding not supported")
+}
 const CACHE_MIN: u64 = 768 * MIB;
 // The native table contains 8,880 MiB of expert weights. At 128K the
 // full profile holds 3,503.44 MiB on the GPU, with the rest mapped.
 const CACHE_MAX: u64 = 5377 * MIB;
 const CACHE_OVERHEAD: u64 = 1360 * MIB;
 pub fn speculative(slots: u64) -> bool {
-    matches!(slots, DFLASH | PAGED)
+    matches!(slots, DFLASH | PAGED | BUNDLED)
 }
 const DFLASH_BANK: u64 = 3_928_227_840;
 pub const LONG: u32 = 131072;
@@ -74,6 +121,19 @@ impl Ring {
     // speed profile from the serial study. Cap its mirror at longer contexts.
     pub fn new(ctx: u32, slots: u64) -> Self {
         let kv = ContextBytes::for_window(ctx).payload().div_ceil(MIB);
+        if slots == BUNDLED && draft_window(ctx) {
+            // Keep cold experts file-backed and reserve draft and recurrent scratch
+            // before choosing the number of layers to keep on the host.
+            let reserve = draft_bytes(ctx).div_ceil(MIB) + 448;
+            let layers = (BASE + kv + reserve - 8192).div_ceil(206);
+            return Self {
+                layers,
+                slots,
+                kv: kv * MIB,
+                gpu_base: (BASE - 206 * layers + reserve) * MIB,
+                host: 2304 * MIB,
+            };
+        }
         if slots == PAGED && matches!(ctx, 8192 | LONG) {
             return Self {
                 layers: 40,
@@ -118,6 +178,9 @@ impl Ring {
         }
     }
     pub fn pinned(self) -> u64 {
+        if self.slots == BUNDLED {
+            return 0;
+        }
         if self.slots == PAGED {
             return CACHE_MIN;
         }
@@ -286,8 +349,8 @@ pub fn prepare_runtime() -> Result<()> {
     let base = dirs::home_dir()
         .context("Missing home directory")?
         .join("Documents/Mosaic-Test/Qwen4-35B-A3B-RTX3060-MSC/build-msc/build/bin");
-    let tuned = crate::studio_dir()
-        .join("../artifacts/goal_loop/run-20270101-zup/studioNative2/work");
+    let tuned =
+        crate::studio_dir().join("../artifacts/goal_loop/run-20270101-zup/studioNative2/work");
     let parent = dst.parent().unwrap();
     std::fs::create_dir_all(parent)?;
     let bundle = tempfile::tempdir_in(parent)?;
@@ -356,8 +419,43 @@ pub fn configure(cmd: &mut Command, ring: Ring) {
         .env("MOSAIC_POOL_ROWS", "1")
         .env("MOSAIC_PACKED_POOL", "ring")
         .env("MOSAIC_DIRECT_INDEX", "1")
-        .env("MOSAIC_MAPPED", ring.layers.to_string())
-        .env("MOSAIC_KV", "edges")
+        .env("MOSAIC_KV", "edges");
+    if ring.slots == BUNDLED {
+        configure_draft(cmd);
+        cmd.args([
+            "--alias",
+            "Qwen4-35B-A3B",
+            "-ngl",
+            "99",
+            "-fa",
+            "on",
+            "--jinja",
+            "-b",
+            "128",
+            "-ub",
+            "32",
+            "--cache-ram",
+            "0",
+            "--ctx-checkpoints",
+            "0",
+            "--fit",
+            "off",
+            "--load-mode",
+            "mmap",
+            "--lazy-mode",
+            "on",
+            "--no-repack",
+            "-ctk",
+            "q4_0",
+            "-ctv",
+            "q4_0",
+            "--no-warmup",
+            "-ncmoe",
+        ])
+        .arg(ring.layers.to_string());
+        return;
+    }
+    cmd.env("MOSAIC_MAPPED", ring.layers.to_string())
         .env("MOSAIC_MULTICAST", "4")
         .env("MOSAIC_HOT", ring.slots.to_string())
         .env("MOSAIC_ROLLING", "1")
@@ -588,6 +686,27 @@ CPU_Mapped model buffer size = 272.81 MiB";
     }
 
     #[test]
+    fn bundled_draft_requires_a_valid_file_and_live_target_features() {
+        let bad = tempfile::NamedTempFile::new().unwrap();
+        assert!(verify_draft(bad.path()).is_err());
+        let log = "adding speculative implementation 'draft-dflash2'";
+        assert!(!draft_confirmed(log));
+        let ready = format!("{log}\nDFlash target features via host copies");
+        assert!(draft_confirmed(&ready));
+        assert!(!draft_confirmed(&format!(
+            "{ready}\nspeculative decoding not supported"
+        )));
+        assert_ne!(Ring::new(4096, BUNDLED).slots, BUNDLED);
+        for ctx in [8192, 16384, 32768, 65536, LONG] {
+            let ring = Ring::new(ctx, BUNDLED);
+            assert_eq!(ring.slots, BUNDLED);
+            assert_eq!(ring.pinned(), 0);
+            assert!(ring.gpu_base + ring.kv <= 8 * GIB);
+            assert!(ring.layers <= 40);
+        }
+    }
+
+    #[test]
     #[cfg(target_os = "linux")]
     fn worker_enables_real_serial_cache_without_drafting() {
         let mut cmd = Command::new(runtime().join("llama-server"));
@@ -616,6 +735,18 @@ CPU_Mapped model buffer size = 272.81 MiB";
         assert!(
             cmd.get_args()
                 .all(|v| v != "--spec-type" && v != "draft-mtp")
+        );
+        let mut cmd = Command::new(runtime().join("llama-server"));
+        configure(&mut cmd, Ring::new(8192, BUNDLED));
+        let args: Vec<_> = cmd.get_args().collect();
+        assert!(
+            args.windows(2)
+                .any(|a| a == ["--spec-type", "draft-dflash2"])
+        );
+        assert!(args.windows(2).any(|a| a == ["--spec-draft-n-max", "3"]));
+        assert!(
+            !cmd.get_envs()
+                .any(|(k, v)| k == "MOSAIC_MAPPED" && v.is_some())
         );
     }
 }

@@ -95,9 +95,17 @@ fn server() -> PathBuf {
 }
 
 pub fn has_draft_worker(ctx: u32) -> bool {
+    if mosaic::draft_window(ctx) && mosaic::draft_path().is_file() {
+        return true;
+    }
+    if !matches!(ctx, 8192 | mosaic::LONG) {
+        return false;
+    }
     let (path, _) = dflash_worker(ctx, mosaic::PAGED);
     cfg!(target_os = "linux")
-        && repo().join("research/qwen4-35b-a3b/spec/worker.sh").is_file()
+        && repo()
+            .join("research/qwen4-35b-a3b/spec/worker.sh")
+            .is_file()
         && repo()
             .join("artifacts/goal_loop")
             .join(path)
@@ -116,7 +124,9 @@ fn dflash_worker(ctx: u32, slots: u64) -> (&'static str, Option<&'static str>) {
         {
             ("run-20270101-release/release-io3", Some("--shared"))
         }
-        (mosaic::LONG, mosaic::PAGED) if std::env::var("MOSAIC_EXPERT_AIO").as_deref() == Ok("1") => {
+        (mosaic::LONG, mosaic::PAGED)
+            if std::env::var("MOSAIC_EXPERT_AIO").as_deref() == Ok("1") =>
+        {
             ("run-20270101-release/release-io1", Some("--shared"))
         }
         (mosaic::LONG, mosaic::PAGED) => ("run-20270101-native/build2", Some("--shared")),
@@ -151,7 +161,7 @@ pub fn guarded_worker(args: &[String]) -> Result<()> {
     if let Some(slots) = args[6]
         .strip_prefix("msc-")
         .and_then(|s| s.parse::<u64>().ok())
-        .filter(|n| mosaic::speculative(*n))
+        .filter(|n| matches!(*n, mosaic::DFLASH | mosaic::PAGED))
     {
         use std::os::unix::process::CommandExt;
         ensure!(
@@ -170,7 +180,9 @@ pub fn guarded_worker(args: &[String]) -> Result<()> {
         let slots = value.parse::<u64>()?;
         let ring = mosaic::Ring::new(ctx, slots);
         ensure!(
-            parts.len() == 2 && (16..=mosaic::SPEED).contains(&slots) && slots == ring.slots,
+            parts.len() == 2
+                && ((16..=mosaic::SPEED).contains(&slots) || slots == mosaic::BUNDLED)
+                && slots == ring.slots,
             "Invalid Mosaic placement"
         );
         ring.check(&Device::detect(), ctx)?;
@@ -438,7 +450,7 @@ impl Engine {
                     && ctx <= model.limit,
                 "Invalid Mosaic cache profile"
             );
-            if mosaic::speculative(slots) {
+            if matches!(slots, mosaic::DFLASH | mosaic::PAGED) {
                 let h = repo().join("research/qwen4-35b-a3b");
                 let (path, _) = dflash_worker(ctx, slots);
                 ensure!(
@@ -470,6 +482,7 @@ impl Engine {
         cfg.backend = dev.backend;
         let msc = cfg.model.unified;
         let dflash = msc && mosaic::speculative(cfg.slots);
+        let bundled = msc && cfg.slots == mosaic::BUNDLED;
         let start = Instant::now();
         let ring = mosaic::Ring::new(cfg.ctx, cfg.slots);
         while let Err(err) = Self::check(&cfg.model, &dev, cfg.ctx, cfg.gpu, cfg.slots) {
@@ -491,7 +504,14 @@ impl Engine {
             tokio::time::sleep(Duration::from_secs(2)).await;
             dev = Device::detect();
         }
-        if !crate::native::ENABLED && !dflash && (msc || server().starts_with(mosaic::runtime())) {
+        if bundled {
+            progress("Checking bundled DFlash2 model")?;
+            mosaic::verify_draft(&mosaic::draft_path())?;
+        }
+        if !crate::native::ENABLED
+            && (!dflash || bundled)
+            && (msc || server().starts_with(mosaic::runtime()))
+        {
             progress("Checking Mosaic CUDA runtime")?;
             mosaic::prepare_runtime()?;
         }
@@ -636,7 +656,9 @@ impl Engine {
             run_dir: Some(dir.clone()),
             before_load: Some(dev.clone()),
             build: String::new(),
-            device: if crate::native::ENABLED && cfg.gpu {
+            device: if bundled {
+                format!("Mosaic · {} · DFlash2 · Greedy", dev.backend.label())
+            } else if crate::native::ENABLED && cfg.gpu {
                 format!("Mosaic · {}", dev.backend.label())
             } else if dflash {
                 format!("Mosaic · {} · DFlash2 · Greedy", dev.gpu)
@@ -681,8 +703,21 @@ impl Engine {
                 let props: Value = r.json().await?;
                 if cfg.gpu {
                     let log = fs::read_to_string(dir.join("stderr.log")).unwrap_or_default();
+                    if bundled {
+                        ensure!(
+                            mosaic::draft_confirmed(&log),
+                            "DFlash2 didn't initialize. Choose Balanced or check {}.",
+                            dir.display()
+                        );
+                    }
                     ensure!(
-                        if crate::native::ENABLED {
+                        if bundled {
+                            // Only the target's placement counts. The draft loads second.
+                            crate::native::gpu_confirmed(
+                                log.split("DFlash extract_layers").next().unwrap_or(""),
+                                dev.backend.label(),
+                            )
+                        } else if crate::native::ENABLED {
                             crate::native::gpu_confirmed(&log, dev.backend.label())
                         } else {
                             (if dflash {
@@ -709,7 +744,9 @@ impl Engine {
                 }
                 engine.build = if msc {
                     fs::write(dir.join("ready"), [])?;
-                    if crate::native::ENABLED {
+                    if bundled {
+                        format!("MSC Unified · DFlash2 {}", dev.backend.label())
+                    } else if crate::native::ENABLED {
                         format!("MSC Unified · serial {}", dev.backend.label())
                     } else if dflash {
                         "MSC Unified · DFlash2 CUDA".into()

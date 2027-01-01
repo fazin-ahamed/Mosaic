@@ -1127,7 +1127,7 @@ impl Studio {
                 .child(bold("Earlier cache and drafting study",16.,p.fg))
                 .child(txt("Median decode speed for four writing prompts, each repeated twice with a 20 × 48 cache. Each reply was capped at 100 tokens.",14.,p.sub).line_height(px(23.)).max_w(px(620.))))
             .child(table)
-            .child(txt("This earlier method changed the third answer at token 3. DFlash2 is a separate, opt-in decoder for 8K and 128K chat.",14.,p.sub))
+            .child(txt("This earlier method changed the third answer at token 3. You can try DFlash2 separately in Unified chat settings.",14.,p.sub))
             .child(row().child(p.link_button("back-setup","arrow-left","Back to setup",cx,|s,w,cx|s.go(s.selected.map_or(Page::Library,Page::Setup),w,cx)))
                 .child(spacer()).child(p.link_button("study","arrow-up-right","See study",cx,|_,_,cx|cx.open_url("https://huggingface.co/fazinahamed/Qwen4-35B-A3B-MSC-Unified/blob/6b8039fe4fe39ff5bdcaaf9acc876d0ccf2041b4/evidence/packet/README.md"))))
     }
@@ -1419,7 +1419,7 @@ impl Studio {
             std::env::consts::ARCH
         );
         let guard = if self.book.models.iter().any(|m| m.unified) || self.local_qwen4.is_some() {
-            "Qwen4 checks RAM and GPU memory before loading. DFlash2 can read experts from disk to save RAM at 8K and 128K. An idle model releases memory after two minutes or sooner under pressure."
+            "Qwen4 checks available memory before loading. DFlash2 uses a small draft model to propose tokens for Unified to check. An idle model releases memory after two minutes or sooner under pressure."
         } else {
             "Standard GGUFs need 12 GiB of available RAM and 7.5 GiB of free NVIDIA memory under the current Linux guard."
         };

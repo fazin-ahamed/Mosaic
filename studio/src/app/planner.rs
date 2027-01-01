@@ -36,17 +36,33 @@ pub struct Plan {
 }
 impl Plan {
     pub fn new(m: &Model, dev: &Device, ctx: u32, gpu: bool, goal: Goal) -> Self {
+        let bundled = m.unified
+            && goal == Goal::DFlash
+            && crate::mosaic::draft_window(ctx)
+            && crate::mosaic::draft_path().is_file();
         if m.unified && crate::native::ENABLED {
             let context = crate::mosaic::ContextBytes::for_window(ctx).payload();
+            let draft = if bundled {
+                crate::mosaic::draft_bytes(ctx)
+            } else {
+                0
+            };
             return Self {
                 gpu: None,
                 ram: Bank {
-                    base: crate::native::launch_floor(ctx) - context,
+                    base: crate::native::launch_floor(ctx) - context + draft,
                     context,
                     budget: dev.budget(false),
                 },
-                slots: crate::mosaic::BALANCED,
+                slots: if bundled {
+                    crate::mosaic::BUNDLED
+                } else {
+                    crate::mosaic::BALANCED
+                },
             };
+        }
+        if bundled {
+            return Self::placement(dev, crate::mosaic::Ring::new(ctx, crate::mosaic::BUNDLED));
         }
         if m.unified {
             return Self::unified(dev, ctx, goal);
@@ -95,7 +111,10 @@ impl Plan {
             Goal::Balanced => crate::mosaic::BALANCED,
             Goal::Desktop => 16,
         };
-        let ring = Ring::new(ctx, target);
+        Self::placement(dev, Ring::new(ctx, target))
+    }
+    fn placement(dev: &Device, ring: crate::mosaic::Ring) -> Self {
+        use crate::mosaic::Ring;
         Self {
             gpu: Some(Bank {
                 base: ring.estimated_device(dev) - ring.kv,

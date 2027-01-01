@@ -28,6 +28,11 @@ fn studio_dir() -> std::path::PathBuf {
 fn main() -> Result<()> {
     let backend = native::override_backend()?.unwrap_or_default();
     let args = std::env::args().collect::<Vec<_>>();
+    if args.get(1).map(String::as_str) == Some("--check-dflash") {
+        mosaic::verify_draft(&mosaic::draft_path())?;
+        println!("Verified {}", mosaic::DRAFT_FILE);
+        return Ok(());
+    }
     #[cfg(target_os = "linux")]
     if args.get(1).map(String::as_str) == Some("--guarded-worker") {
         return engine::guarded_worker(&args);
@@ -75,8 +80,13 @@ fn main() -> Result<()> {
         if args[1] != "--inspect" {
             let dflash = args.iter().any(|a| a == "--dflash");
             let long = args.iter().any(|a| a == "--128k");
-            let paged = (long && dflash) || args.iter().any(|a| a == "--paged");
-            anyhow::ensure!(!paged || dflash, "Use --paged with --dflash.");
+            let paged = args.iter().any(|a| a == "--paged");
+            let research = paged || args.iter().any(|a| a == "--research");
+            let bundled = dflash && !research;
+            anyhow::ensure!(
+                !research || (dflash && cfg!(target_os = "linux")),
+                "The research worker requires --dflash on Linux."
+            );
             anyhow::ensure!(!long || m.unified, "128K requires the Unified pair.");
             anyhow::ensure!(
                 !dflash || (m.unified && !args.iter().any(|a| a == "--speed")),
@@ -87,7 +97,9 @@ fn main() -> Result<()> {
                 &home,
                 args.iter().any(|a| a == "--gpu"),
                 args[1] == "--benchmark",
-                if paged {
+                if bundled {
+                    mosaic::BUNDLED
+                } else if paged || (long && dflash) {
                     mosaic::PAGED
                 } else if dflash {
                     mosaic::DFLASH
@@ -159,7 +171,9 @@ async fn smoke(
         " ({} tokens including prompt, {} ms)",
         stats.total, stats.elapsed_ms
     );
-    engine.release().await?;
     anyhow::ensure!(answer.trim() == "9", "Unexpected answer");
-    Ok(())
+    if slots == mosaic::BUNDLED {
+        return benchmark::smoke_draft(engine).await;
+    }
+    engine.release().await
 }

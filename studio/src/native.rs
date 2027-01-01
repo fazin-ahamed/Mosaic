@@ -155,10 +155,15 @@ pub fn check(m: &Model, dev: &Device, ctx: u32, gpu: bool, slots: u64) -> Result
     ensure!((1..=m.limit).contains(&ctx), "Unsupported context window");
     let need = if m.unified {
         ensure!(
-            gpu && slots == mosaic::BALANCED && (8192..=mosaic::LONG).contains(&ctx),
-            "Use Balanced for this native Unified worker."
+            gpu && matches!(slots, mosaic::BALANCED | mosaic::BUNDLED) && mosaic::draft_window(ctx),
+            "Use Balanced or DFlash2 for this native Unified worker."
         );
         launch_floor(ctx)
+            + if slots == mosaic::BUNDLED {
+                mosaic::draft_bytes(ctx)
+            } else {
+                0
+            }
     } else {
         m.estimate(ctx)
     };
@@ -248,11 +253,14 @@ fn command(
         "-m",
     ])
     .arg(path);
-    if mode == format!("msc-{}", mosaic::BALANCED) {
-        ensure!(
-            (8192..=mosaic::LONG).contains(&ctx),
-            "Unsupported Unified window"
-        );
+    let drafting = mode == format!("msc-{}", mosaic::BUNDLED);
+    if drafting || mode == format!("msc-{}", mosaic::BALANCED) {
+        ensure!(mosaic::draft_window(ctx), "Unsupported Unified window");
+        let mut reserve_mib = 2048;
+        if drafting {
+            mosaic::configure_draft(&mut cmd);
+            reserve_mib += mosaic::draft_bytes(ctx).div_ceil(1 << 20);
+        }
         cmd.env("MOSAIC_PLE", "read")
             .env("MSC_DEMAND", "1")
             .env("MOSAIC_DESKTOP", "1")
@@ -292,7 +300,7 @@ fn command(
                 "--fit-ctx",
                 &ctx.to_string(),
                 "--fit-target",
-                "2048",
+                &reserve_mib.to_string(),
             ]);
         if backend == "Metal-direct" {
             cmd.env("MOSAIC_PLE_AHEAD", "1");
@@ -438,6 +446,17 @@ mod tests {
         assert!(
             c.get_envs()
                 .any(|(k, v)| k == "MOSAIC_KV" && v.unwrap() == "edges")
+        );
+        assert!(!args.contains(&"--spec-type"));
+        let draft = cmd(&format!("msc-{}", mosaic::BUNDLED)).unwrap();
+        let args: Vec<_> = draft.get_args().collect();
+        assert!(
+            args.windows(2)
+                .any(|a| a == ["--spec-type", "draft-dflash2"])
+        );
+        assert!(
+            args.windows(2)
+                .any(|a| a[0] == "--spec-draft-model" && a[1] == mosaic::draft_path().as_os_str())
         );
         assert!(cmd("msc-149").is_err());
         assert!(!cmd("cpu").unwrap().get_args().any(|s| s == "--lazy-mode"));
