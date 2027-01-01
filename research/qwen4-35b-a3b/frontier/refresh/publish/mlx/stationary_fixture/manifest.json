@@ -1,0 +1,245 @@
+[
+  {
+    "name": "model.layers.0.mlp.switch_mlp.gate_proj.weight",
+    "model": "mlx-community/Qwen4-35B-A3B-4bit-text",
+    "rev": "a273992c21ffb7ce7fdfd67c360a6497d5bb364f",
+    "shard": "model-00001-of-00007.safetensors",
+    "fileoffset": 376154204,
+    "shape": [
+      8,
+      512,
+      256
+    ],
+    "original_shape": [
+      256,
+      512,
+      256
+    ],
+    "dtype": "U32",
+    "span_bytes": 4194304,
+    "parts": [
+      "gate_proj-weight-0.bin",
+      "gate_proj-weight-1048576.bin",
+      "gate_proj-weight-2097152.bin",
+      "gate_proj-weight-3145728.bin"
+    ],
+    "hashes": [
+      "539cb0d2e2f65e5b94a2a629262bdee222e075a6554f7cd8ad4343e521277d93",
+      "86e4d457e5f1d4bcf57dd8b0cb0bfce58d004577637ff72326e3580a6ca5c3d4",
+      "25504b95e03bf9d9e38addba99f6a57ee631e5b1dfc8bc2b2c193b11a0920f62",
+      "f676fd5d7dbabdcea5b19a95b728d86099b3be08099885d003c74f980ef22e8e"
+    ]
+  },
+  {
+    "name": "model.layers.0.mlp.switch_mlp.gate_proj.scales",
+    "model": "mlx-community/Qwen4-35B-A3B-4bit-text",
+    "rev": "a273992c21ffb7ce7fdfd67c360a6497d5bb364f",
+    "shard": "model-00001-of-00007.safetensors",
+    "fileoffset": 1284693020,
+    "shape": [
+      8,
+      512,
+      32
+    ],
+    "original_shape": [
+      256,
+      512,
+      32
+    ],
+    "dtype": "BF16",
+    "span_bytes": 262144,
+    "parts": [
+      "gate_proj-scales-0.bin"
+    ],
+    "hashes": [
+      "ded89ffa5fcc78318a6861778025312f2c90552f63f65075bdd6fc59f5fddccd"
+    ]
+  },
+  {
+    "name": "model.layers.0.mlp.switch_mlp.gate_proj.biases",
+    "model": "mlx-community/Qwen4-35B-A3B-4bit-text",
+    "rev": "a273992c21ffb7ce7fdfd67c360a6497d5bb364f",
+    "shard": "model-00001-of-00007.safetensors",
+    "fileoffset": 366451804,
+    "shape": [
+      8,
+      512,
+      32
+    ],
+    "original_shape": [
+      256,
+      512,
+      32
+    ],
+    "dtype": "BF16",
+    "span_bytes": 262144,
+    "parts": [
+      "gate_proj-biases-0.bin"
+    ],
+    "hashes": [
+      "9d7d017622dff6d128bd26d448a9ef50406ae5f007469ec933b79bf8fad0fbcf"
+    ]
+  },
+  {
+    "name": "model.layers.0.mlp.switch_mlp.up_proj.weight",
+    "model": "mlx-community/Qwen4-35B-A3B-4bit-text",
+    "rev": "a273992c21ffb7ce7fdfd67c360a6497d5bb364f",
+    "shard": "model-00001-of-00007.safetensors",
+    "fileoffset": 1459797276,
+    "shape": [
+      8,
+      512,
+      256
+    ],
+    "original_shape": [
+      256,
+      512,
+      256
+    ],
+    "dtype": "U32",
+    "span_bytes": 4194304,
+    "parts": [
+      "up_proj-weight-0.bin",
+      "up_proj-weight-1048576.bin",
+      "up_proj-weight-2097152.bin",
+      "up_proj-weight-3145728.bin"
+    ],
+    "hashes": [
+      "d7e74fac214749915e4bc14ae244abcfab33ca066d7bf966cb765dcca023db7b",
+      "973693459ae10c86ed4a60e0e76e85fb27fe2e369857034f637039d4ed6fd729",
+      "6ef2674011959515398780c55e0df3b752c83625f27cd217a7bbcb6f9256ff08",
+      "24a865be2fac3b1564c079731c9965cdf6609f330cae2afd3dcfb059d520a874"
+    ]
+  },
+  {
+    "name": "model.layers.0.mlp.switch_mlp.up_proj.scales",
+    "model": "mlx-community/Qwen4-35B-A3B-4bit-text",
+    "rev": "a273992c21ffb7ce7fdfd67c360a6497d5bb364f",
+    "shard": "model-00001-of-00007.safetensors",
+    "fileoffset": 1450046620,
+    "shape": [
+      8,
+      512,
+      32
+    ],
+    "original_shape": [
+      256,
+      512,
+      32
+    ],
+    "dtype": "BF16",
+    "span_bytes": 262144,
+    "parts": [
+      "up_proj-scales-0.bin"
+    ],
+    "hashes": [
+      "c456bc5e5d2a3d6d168672ad8eec42f7d00b41b15e26f1eed3bcf00d43399946"
+    ]
+  },
+  {
+    "name": "model.layers.0.mlp.switch_mlp.up_proj.biases",
+    "model": "mlx-community/Qwen4-35B-A3B-4bit-text",
+    "rev": "a273992c21ffb7ce7fdfd67c360a6497d5bb364f",
+    "shard": "model-00001-of-00007.safetensors",
+    "fileoffset": 358030428,
+    "shape": [
+      8,
+      512,
+      32
+    ],
+    "original_shape": [
+      256,
+      512,
+      32
+    ],
+    "dtype": "BF16",
+    "span_bytes": 262144,
+    "parts": [
+      "up_proj-biases-0.bin"
+    ],
+    "hashes": [
+      "57db18f042545b72ae1a8a78f346f8848c49fe7e42338d2cc0bedfc5242d4437"
+    ]
+  },
+  {
+    "name": "model.layers.0.mlp.switch_mlp.down_proj.weight",
+    "model": "mlx-community/Qwen4-35B-A3B-4bit-text",
+    "rev": "a273992c21ffb7ce7fdfd67c360a6497d5bb364f",
+    "shard": "model-00001-of-00007.safetensors",
+    "fileoffset": 1293607964,
+    "shape": [
+      8,
+      2048,
+      64
+    ],
+    "original_shape": [
+      256,
+      2048,
+      64
+    ],
+    "dtype": "U32",
+    "span_bytes": 4194304,
+    "parts": [
+      "down_proj-weight-0.bin",
+      "down_proj-weight-1048576.bin",
+      "down_proj-weight-2097152.bin",
+      "down_proj-weight-3145728.bin"
+    ],
+    "hashes": [
+      "564985b176c7a1244c66ba863ed4dc1db4220da0f4a049d87fdf6e229af8aad7",
+      "a0164abd1f50d364bb6c79ac12dab57aef0010d1a67d13276b2c4f350497afe6",
+      "8f9ba1ee2c9fe1bfd2ca0338b4f67c9483bb8fa71f644f44176ef372168c0e4d",
+      "67c3ac7925340444ab7909eef4c974eb19d0aca3fb83212d4e0e509d2a9b9530"
+    ]
+  },
+  {
+    "name": "model.layers.0.mlp.switch_mlp.down_proj.scales",
+    "model": "mlx-community/Qwen4-35B-A3B-4bit-text",
+    "rev": "a273992c21ffb7ce7fdfd67c360a6497d5bb364f",
+    "shard": "model-00001-of-00007.safetensors",
+    "fileoffset": 1427894364,
+    "shape": [
+      8,
+      2048,
+      8
+    ],
+    "original_shape": [
+      256,
+      2048,
+      8
+    ],
+    "dtype": "BF16",
+    "span_bytes": 262144,
+    "parts": [
+      "down_proj-scales-0.bin"
+    ],
+    "hashes": [
+      "d5d4524433adf0e236d4cb64c478dd9381253d618c54cb27916b7418491d1012"
+    ]
+  },
+  {
+    "name": "model.layers.0.mlp.switch_mlp.down_proj.biases",
+    "model": "mlx-community/Qwen4-35B-A3B-4bit-text",
+    "rev": "a273992c21ffb7ce7fdfd67c360a6497d5bb364f",
+    "shard": "model-00001-of-00007.safetensors",
+    "fileoffset": 1436545116,
+    "shape": [
+      8,
+      2048,
+      8
+    ],
+    "original_shape": [
+      256,
+      2048,
+      8
+    ],
+    "dtype": "BF16",
+    "span_bytes": 262144,
+    "parts": [
+      "down_proj-biases-0.bin"
+    ],
+    "hashes": [
+      "b4063ad8414e9c0dd2ad3907c89eed6edd17a922082767ba0635973173f75bba"
+    ]
+  }
+]

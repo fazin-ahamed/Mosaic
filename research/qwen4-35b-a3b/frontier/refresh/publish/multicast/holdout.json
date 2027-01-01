@@ -1,0 +1,8 @@
+[
+  "A town can restore a railway station or add two bus routes. Write a memo explaining which evidence would change your recommendation and how you would collect it.",
+  "Debug a CSV import where a quoted field spans multiple lines and includes escaped quotes. Show a minimal failing input and a robust Python implementation.",
+  "A clinic has 4 blue and 6 green appointment cards. Two are drawn without replacement. Given at least one is green, derive the probability that both are green, then check it by counting ordered pairs.",
+  "Tell a story entirely through handwritten notes passed between two night-shift workers who never meet. Make their disagreement over a broken clock drive the plot.",
+  "Explain why a metal spoon feels colder than a wooden spoon at the same temperature. Design an experiment to distinguish two plausible explanations.",
+  "Design a week-long menu for a small mountain hut with one burner and no refrigeration. Explain how you would reuse ingredients while keeping the meals varied."
+]

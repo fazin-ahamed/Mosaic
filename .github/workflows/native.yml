@@ -59,7 +59,8 @@ jobs:
               for key, value in [("context_length", 2048), ("attention.head_count", 8),
                                  ("embedding_length", 128), ("block_count", 1)]:
                   data += string("llama." + key) + struct.pack("<II", 4, value)
-              gguf.write_bytes(data)
+              data += string("fixture.weight") + struct.pack("<IQIQ", 1, 1, 0, 0)
+              gguf.write_bytes(data + bytes(-len(data) % 32) + struct.pack("<f", 1.0))
               result = subprocess.check_output([app, "--inspect", gguf], env=dict(os.environ, MOSAIC_HOME=tmp))
               assert json.loads(result)["limit"] == 2048
       - uses: actions/upload-artifact@v4

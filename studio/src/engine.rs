@@ -106,6 +106,14 @@ pub fn has_draft_worker(ctx: u32) -> bool {
 // Preflight and worker launch must select the same pinned CUDA build.
 fn dflash_worker(ctx: u32, slots: u64) -> (&'static str, Option<&'static str>) {
     match (ctx, slots) {
+        (mosaic::LONG, mosaic::PAGED)
+            if std::env::var("MOSAIC_VICTIM_MIB")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .is_some_and(|mib| mib > 0) =>
+        {
+            ("run-20270101-release/release-io3", Some("--shared"))
+        }
         (mosaic::LONG, mosaic::PAGED) if std::env::var("MOSAIC_EXPERT_AIO").as_deref() == Ok("1") => {
             ("run-20270101-release/release-io1", Some("--shared"))
         }

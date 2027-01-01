@@ -1,0 +1,32 @@
+[
+  {
+    "task": "archive",
+    "question": "\nWrite the archive password first, then explain how archives are organized in detail.\nPassword:",
+    "input_tokens": 130560,
+    "prompt_sha256": "83b7d59e6856cfffd476ec9d7cc9e99fd0a7e7e7062b9ca71109b0724642ca25"
+  },
+  {
+    "task": "math",
+    "question": "A warehouse has 17 crates of 26 books. It ships 38 books, then packs the rest into boxes of 12. How many full boxes and how many loose books remain? Show the calculation.",
+    "input_tokens": 130816,
+    "prompt_sha256": "fcb5efddfe33666e9f431d49946367c2925bb1fe5a700cc168211f44966b2e67"
+  },
+  {
+    "task": "python",
+    "question": "What does this Python program print? Explain the slice and each addition.\nx=[13,8,7,4,19,5,6,1]\nprint(sum(x[-2::-2]))",
+    "input_tokens": 130816,
+    "prompt_sha256": "78e2162cd63e6a594c54edb33715a8957732bd400a30fc9aa5b524a61adb520e"
+  },
+  {
+    "task": "recall",
+    "question": "What is the six-digit archive password from the first line of the document? Give just the digits.",
+    "input_tokens": 130816,
+    "prompt_sha256": "a808b598bc339ef050e4ff0a485f3115bcea54706210e8da1a43c702e801adb1"
+  },
+  {
+    "task": "code",
+    "question": "What does this Python program print? Explain the slice and each addition.\nx=[13,8,7,4,19,5,6,1]\nprint(sum(x[-2::-2]))",
+    "input_tokens": 130432,
+    "prompt_sha256": "a49b64f752219ee81db3259804a1d9220c0a760ef53f014085f95eb50f1ed664"
+  }
+]
