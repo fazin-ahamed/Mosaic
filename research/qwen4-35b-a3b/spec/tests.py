@@ -94,6 +94,14 @@ class PipelineTests(unittest.TestCase):
 
 
 class PredictionTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux AIO")
+    def test_packet_reads_and_eviction(self):
+        with tempfile.TemporaryDirectory() as folder:
+            binary=Path(folder)/"demand"
+            source=Path(__file__).with_name("test_demand.cpp")
+            subprocess.run(["g++","-std=c++17","-O2",source,"-o",binary],check=True)
+            subprocess.run([binary],cwd=folder,check=True)
+
     def test_demand_only_publication_and_credit(self):
         with tempfile.TemporaryDirectory() as folder:
             binary=Path(folder)/"predict"

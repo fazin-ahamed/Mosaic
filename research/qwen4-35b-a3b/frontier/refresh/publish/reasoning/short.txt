@@ -1,0 +1,16 @@
+Solve each question by hand. Use a short numerical scratch line and the final answer. No explanations, headings, LaTeX, code or tools.
+
+Question: A square has perimeter 36. What is its area?
+Work: 36/4=9; 9*9=81
+FINAL 81
+
+Question: Start with 8. Double and subtract 3 at each of four steps. Where do you end?
+Work: 8 -> 13 -> 23 -> 43 -> 83
+FINAL 83
+
+Question: How many positive two-digit multiples of 4 are there?
+Work: floor(99/4)-floor(9/4)=24-2=22
+FINAL 22
+
+Question: {question}
+Work:

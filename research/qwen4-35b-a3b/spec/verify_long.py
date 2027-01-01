@@ -74,7 +74,12 @@ def main(kind, *tags):
         data, stats = read(folder)
         storage = json.loads((folder/"storage.json").read_bytes())
         check(storage.get("hashes"),"missing build hashes")
-        builds.append((storage["hashes"],storage.get("continuation",False),storage.get("balance_host",False)))
+        builds.append((storage["hashes"],storage.get("continuation",False),storage.get("balance_host",False),
+                       storage.get("history",0),storage.get("expert_prefetch",False)))
+        if "history" in storage:
+            check(0<=storage["history"]<=1024<<20 and storage["history"]+storage["host"]+
+                  storage["overhead"]<storage["host_limit"], "invalid history budget")
+            builds[-1]+=(storage["slots"],storage["ram"])
         if storage.get("parallel_verification"):
             stats["overlap_layers"]=check_pipeline(storage,(folder/"stderr.log").read_text())
         check(storage["window"] == (131072 if full else 8192), "window")

@@ -1,0 +1,104 @@
+{
+  "timed": {
+    "run": "overlap-reference",
+    "worker": {
+      "peak_gib": 3.202,
+      "vram_mib": 7716,
+      "swap_bytes": 0,
+      "worker_s": 84.61675024207216,
+      "min_available_gib": 11.539,
+      "overlap_layers": 39,
+      "bank_bytes": 2131697664,
+      "device_expert_bytes": 3673620480
+    },
+    "traffic": {
+      "exchanged_one_way_bytes": 4769103872,
+      "proposal_s": 1.4546182984486222,
+      "prediction": {
+        "issued": 0,
+        "used": 0,
+        "suggested_bytes": 0,
+        "useful_bytes": 0,
+        "missed_bytes": 8497479680,
+        "wait_ns": 10985389645,
+        "prompt_missed_bytes": 17816313856,
+        "prompt_wait_ns": 12668196367,
+        "hint_errors": 0,
+        "prompt_issued": 0,
+        "prompt_used": 0,
+        "prompt_suggested_bytes": 0,
+        "prompt_useful_bytes": 0
+      },
+      "request_read_bytes": 36590202880,
+      "decode_samples": 49,
+      "device_gpu_pct": 54.673469387755105,
+      "device_memory_busy_pct": 23.081632653061224
+    },
+    "requests": 5,
+    "ids": 1131,
+    "visible": 1123,
+    "decode_s": 23.84938089514617,
+    "tok_s": 47.08717618026526,
+    "wall_s": 78.95763875113335,
+    "with_setup_tok_s": 14.286141503741574,
+    "expert_read_bytes": 26313793536,
+    "decode_read_bytes": 8825774080,
+    "accepted": 747,
+    "proposed": 1061,
+    "cycles": 379,
+    "target_rows": 1440,
+    "rollback_rows": 314,
+    "cases": [
+      {
+        "task": "archive",
+        "input_tokens": 130560,
+        "visible": 255,
+        "stop": "limit",
+        "decode_s": 6.171998369973153,
+        "setup_s": 20.951472398010083,
+        "disk_bytes": 2729947136,
+        "tok_s": 41.315629835642554
+      },
+      {
+        "task": "math",
+        "input_tokens": 130816,
+        "visible": 160,
+        "stop": "eos",
+        "decode_s": 3.2099265770521015,
+        "setup_s": 11.544924266985618,
+        "disk_bytes": 1248677888,
+        "tok_s": 49.845376883024876
+      },
+      {
+        "task": "python",
+        "input_tokens": 130816,
+        "visible": 254,
+        "stop": "limit",
+        "decode_s": 5.242501982022077,
+        "setup_s": 9.212447823025286,
+        "disk_bytes": 1772838912,
+        "tok_s": 48.450148587646325
+      },
+      {
+        "task": "recall",
+        "input_tokens": 130816,
+        "visible": 5,
+        "stop": "eos",
+        "decode_s": 0.24619861505925655,
+        "setup_s": 9.4482035379624,
+        "disk_bytes": 152743936,
+        "tok_s": 20.30880636268636
+      },
+      {
+        "task": "code",
+        "input_tokens": 130432,
+        "visible": 449,
+        "stop": "eos",
+        "decode_s": 8.978755351039581,
+        "setup_s": 3.6675064200535417,
+        "disk_bytes": 2921566208,
+        "tok_s": 50.00693107736962
+      }
+    ]
+  }
+}

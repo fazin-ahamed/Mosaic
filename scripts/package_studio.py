@@ -1,0 +1,123 @@
+"""Assemble portable archives from verified Native Studio artifacts."""
+from pathlib import Path
+from hashlib import sha256
+import argparse
+import plistlib
+import shutil
+import tarfile
+import tomllib
+import zipfile
+
+ROOT = Path(__file__).resolve().parent.parent
+STUDIO = ROOT / "studio"
+VERSION = tomllib.loads((STUDIO / "Cargo.toml").read_text())["package"]["version"]
+TARGETS = {"windows": ("windows-2025", "x86_64"), "macos": ("macos-15", "arm64"),
+           "linux": ("ubuntu-24.04", "x86_64")}
+
+
+def extract(archive, destination, files):
+    with zipfile.ZipFile(archive) as z:
+        for name in files:
+            output = destination / name
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(name) as src, output.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+            if output.name in ("llama-server", "mosaic-studio"):
+                output.chmod(0o755)
+
+
+def notices(out):
+    # Keep attribution for cached registry dependencies in the locked build.
+    seen = {}
+    for pkg in tomllib.loads((STUDIO / "Cargo.lock").read_text())["package"]:
+        if not pkg.get("source", "").startswith("registry+"):
+            continue
+        label = pkg["name"] + "-" + pkg["version"]
+        registry = Path.home() / ".cargo/registry/src"
+        folder = next(registry.glob("*/" + label), None)
+        if not folder:
+            continue
+        for path in sorted(folder.iterdir()):
+            if path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE")) and path.is_file():
+                seen.setdefault(path.read_bytes(), []).append(label + "/" + path.name)
+    with out.open("wb") as dst:
+        for body, labels in seen.items():
+            dst.write(("\n".join(labels) + "\n\n").encode() + body + b"\n\n")
+
+
+def portable_owner(info):
+    info.uid = info.gid = 0
+    info.uname = info.gname = ""
+    return info
+
+
+def package(platform, inputs, out, llama):
+    runner, arch = TARGETS[platform]
+    stem = f"Mosaic-Studio-{VERSION}-{platform}-{arch}"
+    root = out / "staging" / stem / "Mosaic Studio"
+    root.mkdir(parents=True, exist_ok=False)
+    for src in [ROOT / "README.md", STUDIO / "assets/LUCIDE-LICENSE"]:
+        shutil.copy(src, root)
+    notices(root / "DEPENDENCIES.txt")
+    directory = root
+    if platform == "macos":
+        contents = root / "Mosaic Studio.app/Contents"
+        directory = contents / "MacOS"
+        directory.mkdir(parents=True)
+        info = dict(CFBundleName="Mosaic Studio", CFBundleExecutable="mosaic-studio",
+                    CFBundleIdentifier="com.github.fazin-ahamed.mosaic-studio",
+                    CFBundleVersion=VERSION, CFBundleShortVersionString=VERSION,
+                    CFBundlePackageType="APPL", NSHighResolutionCapable=True)
+        (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+    if platform == "linux":
+        directory = root / "studio"
+        directory.mkdir()
+        for name in ["scripts/mosaic_local_run.py", "scripts/mosaic_heartbeat.py",
+                     "mosaicvm/__init__.py", "mosaicvm/runtime/__init__.py",
+                     "mosaicvm/runtime/contracts.py", "mosaicvm/runtime/governor.py",
+                     "mosaicvm/runtime/scope_init.py", "mosaicvm/runtime/telemetry.py",
+                     "studio/Mosaic", "studio/assets/mosaic-studio.svg"]:
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / name, root / name)
+        libs = directory / "runtime/linux-sm86-dist"
+        libs.mkdir(parents=True)
+        for line in (STUDIO / "msc-dist.sha256").read_text().splitlines():
+            digest, name = line.split("  ")
+            source = inputs / "linux-runtime" / name
+            if sha256(source.read_bytes()).hexdigest() != digest:
+                raise ValueError(f"Bad Linux library {name}")
+            shutil.copy(source, libs / name)
+        shutil.copy(llama / "LICENSE", root / "llama.cpp-LICENSE.txt")
+        shutil.copytree(llama / "licenses", root / "licenses")
+    else:
+        worker = inputs / f"worker-{runner}.zip"
+        prefix = "build-unified-" + ("metal" if platform == "macos" else "vulkan") + "/bin/"
+        server = "llama-server" + (".exe" if platform == "windows" else "")
+        files = [prefix + server, prefix + "llama.cpp-LICENSE.txt"]
+        with zipfile.ZipFile(worker) as z:
+            files.extend(f for f in z.namelist() if f.startswith(prefix)
+                         and Path(f).parent == Path(prefix) and f.endswith(".dll"))
+        extract(worker, directory / "runtime" / platform, files)
+    name = "mosaic-studio" + (".exe" if platform == "windows" else "")
+    extract(inputs / f"studio-{runner}.zip", directory, [name])
+    if platform == "windows":
+        (directory / name).rename(root / "Mosaic Studio.exe")
+        with zipfile.ZipFile(out / (stem + ".zip"), "x", zipfile.ZIP_DEFLATED) as z:
+            for path in sorted(root.rglob("*")):
+                if path.is_file():
+                    z.write(path, path.relative_to(root.parent))
+    else:
+        with tarfile.open(out / (stem + ".tar.gz"), "x:gz", compresslevel=5) as t:
+            t.add(root, arcname=root.name, filter=portable_owner)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("platform", choices=TARGETS)
+    parser.add_argument("inputs", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--llama", type=Path, help="matching Linux llama.cpp source folder")
+    args = parser.parse_args()
+    if args.platform == "linux" and not args.llama:
+        parser.error("Linux packages require --llama")
+    package(args.platform, args.inputs, args.out, args.llama)

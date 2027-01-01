@@ -1,0 +1,206 @@
+{
+  "audit": {
+    "run": "release-matched",
+    "worker": {
+      "peak_gib": 3.027,
+      "vram_mib": 7716,
+      "swap_bytes": 0,
+      "worker_s": 81.59945592307486,
+      "min_available_gib": 13.209,
+      "overlap_layers": 39,
+      "bank_bytes": 2131697664,
+      "device_expert_bytes": 3673620480
+    },
+    "traffic": {
+      "exchanged_one_way_bytes": 4769103872,
+      "proposal_s": 1.440814487170428,
+      "prediction": {
+        "issued": 0,
+        "used": 0,
+        "suggested_bytes": 0,
+        "useful_bytes": 0,
+        "missed_bytes": 8497479680,
+        "wait_ns": 11363217295,
+        "prompt_missed_bytes": 17816313856,
+        "prompt_wait_ns": 16758436770,
+        "hint_errors": 0,
+        "prompt_issued": 0,
+        "prompt_used": 0,
+        "prompt_suggested_bytes": 0,
+        "prompt_useful_bytes": 0
+      },
+      "request_read_bytes": 36404047872,
+      "decode_samples": 52,
+      "device_gpu_pct": 53.48076923076923,
+      "device_memory_busy_pct": 23.03846153846154
+    },
+    "requests": 5,
+    "ids": 1131,
+    "visible": 1123,
+    "decode_s": 25.07362728577573,
+    "tok_s": 44.78809496530556,
+    "wall_s": 76.30215926805977,
+    "with_setup_tok_s": 14.783329997742056,
+    "expert_read_bytes": 26313793536,
+    "decode_read_bytes": 8819724288,
+    "accepted": 747,
+    "proposed": 1061,
+    "cycles": 379,
+    "target_rows": 1440,
+    "rollback_rows": 314,
+    "cases": [
+      {
+        "task": "archive",
+        "input_tokens": 130560,
+        "visible": 255,
+        "stop": "limit",
+        "decode_s": 6.5049388349289075,
+        "setup_s": 19.806064666016027,
+        "disk_bytes": 2728849408,
+        "tok_s": 39.200983509753
+      },
+      {
+        "task": "math",
+        "input_tokens": 130816,
+        "visible": 160,
+        "stop": "eos",
+        "decode_s": 3.334885491989553,
+        "setup_s": 8.491133120958693,
+        "disk_bytes": 1248235520,
+        "tok_s": 47.97765931823521
+      },
+      {
+        "task": "python",
+        "input_tokens": 130816,
+        "visible": 254,
+        "stop": "limit",
+        "decode_s": 5.508464554906823,
+        "setup_s": 8.083550020004623,
+        "disk_bytes": 1771859968,
+        "tok_s": 46.11085311854139
+      },
+      {
+        "task": "recall",
+        "input_tokens": 130816,
+        "visible": 5,
+        "stop": "eos",
+        "decode_s": 0.2600116429384798,
+        "setup_s": 8.444253877038136,
+        "disk_bytes": 152567808,
+        "tok_s": 19.22990810524215
+      },
+      {
+        "task": "code",
+        "input_tokens": 130432,
+        "visible": 449,
+        "stop": "eos",
+        "decode_s": 9.465326761011966,
+        "setup_s": 4.165347146918066,
+        "disk_bytes": 2918211584,
+        "tok_s": 47.43629156570144
+      }
+    ]
+  },
+  "timed": {
+    "run": "release-timed",
+    "worker": {
+      "peak_gib": 3.025,
+      "vram_mib": 7716,
+      "swap_bytes": 0,
+      "worker_s": 79.57159353897441,
+      "min_available_gib": 13.093,
+      "overlap_layers": 39,
+      "bank_bytes": 2131697664,
+      "device_expert_bytes": 3673620480
+    },
+    "traffic": {
+      "exchanged_one_way_bytes": 4769103872,
+      "proposal_s": 1.453642355860211,
+      "prediction": {
+        "issued": 0,
+        "used": 0,
+        "suggested_bytes": 0,
+        "useful_bytes": 0,
+        "missed_bytes": 8497479680,
+        "wait_ns": 11512811531,
+        "prompt_missed_bytes": 17816313856,
+        "prompt_wait_ns": 17162400174,
+        "hint_errors": 0,
+        "prompt_issued": 0,
+        "prompt_used": 0,
+        "prompt_suggested_bytes": 0,
+        "prompt_useful_bytes": 0
+      },
+      "request_read_bytes": 36343066624,
+      "decode_samples": 51,
+      "device_gpu_pct": 52.23529411764706,
+      "device_memory_busy_pct": 22.647058823529413
+    },
+    "requests": 5,
+    "ids": 1131,
+    "visible": 1123,
+    "decode_s": 24.445394071866758,
+    "tok_s": 45.939124429678,
+    "wall_s": 73.90877987316344,
+    "with_setup_tok_s": 15.262056848128013,
+    "expert_read_bytes": 26313793536,
+    "decode_read_bytes": 8819818496,
+    "accepted": 747,
+    "proposed": 1061,
+    "cycles": 379,
+    "target_rows": 1440,
+    "rollback_rows": 314,
+    "cases": [
+      {
+        "task": "archive",
+        "input_tokens": 130560,
+        "visible": 255,
+        "stop": "limit",
+        "decode_s": 6.328962684958242,
+        "setup_s": 19.55299577396363,
+        "disk_bytes": 2728931328,
+        "tok_s": 40.29096278384559
+      },
+      {
+        "task": "math",
+        "input_tokens": 130816,
+        "visible": 160,
+        "stop": "eos",
+        "decode_s": 3.234310845960863,
+        "setup_s": 8.50002586399205,
+        "disk_bytes": 1248251904,
+        "tok_s": 49.46958026616842
+      },
+      {
+        "task": "python",
+        "input_tokens": 130816,
+        "visible": 254,
+        "stop": "limit",
+        "decode_s": 5.515104690915905,
+        "setup_s": 8.304068629979156,
+        "disk_bytes": 1771835392,
+        "tok_s": 46.055336069752414
+      },
+      {
+        "task": "recall",
+        "input_tokens": 130816,
+        "visible": 5,
+        "stop": "eos",
+        "decode_s": 0.25495758501347154,
+        "setup_s": 8.67732234892901,
+        "disk_bytes": 152567808,
+        "tok_s": 19.611105116703268
+      },
+      {
+        "task": "code",
+        "input_tokens": 130432,
+        "visible": 449,
+        "stop": "eos",
+        "decode_s": 9.112058265018277,
+        "setup_s": 4.191506271949038,
+        "disk_bytes": 2918232064,
+        "tok_s": 49.27536533910644
+      }
+    ]
+  }
+}
