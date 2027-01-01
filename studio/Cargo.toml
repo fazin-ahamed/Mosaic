@@ -35,3 +35,6 @@ opt-level = 3
 
 [target.'cfg(target_os="linux")'.dependencies]
 rustix = { version = "1", features = ["fs", "process"] }
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"

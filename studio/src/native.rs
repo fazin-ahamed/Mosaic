@@ -210,6 +210,11 @@ fn command(
 ) -> Result<std::process::Command> {
     let backend = override_backend()?.unwrap_or_default().resolve().label();
     let mut cmd = std::process::Command::new(server(backend));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
     for key in std::env::vars_os().map(|(k, _)| k) {
         if ["GGML_", "MSC_", "MOSAIC_", "QWEN4_", "LLAMA_ARG_"]
             .iter()
