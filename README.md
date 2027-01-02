@@ -39,7 +39,7 @@ Something not working? The [guide](docs/studio.md) goes through each system, and
 
 ## Your first chat
 
-1. Open **Models** and add a GGUF file. Don't have one? Click **+** and get **Qwen2.5 0.5B**, which is small and good for trying things out.
+1. Open **Models** and add a GGUF file. Don't have one? Click **+** and pick our **Qwen4 35B A3B**, which is the one Mosaic is made for. It's a 31 GiB download, so if you just want to try the app, paste the Hugging Face link of a smaller GGUF instead.
 2. Pick a context size. This is how much of the conversation the model can see at once, and bigger sizes use more memory. The blocks show what fits.
 3. Press **Load** and start chatting.
 
@@ -60,7 +60,7 @@ Why just the one? The engine is built around Qwen4's layers and the exact way th
 
 The expert splitting idea could work for other mixture-of-experts models, but each one would need its own packing, GPU code and testing. Speeding it up with DFlash2 would take a new draft model as well. Models that aren't mixture-of-experts don't have experts to split at all.
 
-If you do have the Unified files, keep both in the same folder and pick either one. Studio finds the other. The app doesn't come with them, and [the guide lists their names and hashes](docs/studio.md).
+You can download the Unified files from inside the app or from [Hugging Face](https://huggingface.co/fazinahamed/Qwen4-35B-A3B-MSC-Unified). If you get them yourself, keep both in the same folder and pick either one. Studio finds the other.
 
 ## Use it from your other apps
 

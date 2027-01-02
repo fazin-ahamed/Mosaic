@@ -140,10 +140,6 @@ pub fn add(app: State<App>, source: String) -> Reply<()> {
             let path = s.local_qwen4.clone().context("Files not found")?;
             s.import(core, path)
         }
-        "starter" => match s.starter.clone() {
-            Some(path) => s.import(core, path),
-            None => s.resolve(core, hub::SMALL.into()),
-        },
         _ => s.resolve(core, source),
     }))
 }

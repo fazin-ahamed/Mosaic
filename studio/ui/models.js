@@ -19,12 +19,11 @@ const SUGGESTED = [
   {
     source: "fazinahamed/Qwen4-35B-A3B-MSC-Unified",
     title: "Qwen4 35B A3B",
-    text: "Large, runs mostly from RAM",
+    text: "Made for Mosaic, 31.2 GiB download",
   },
-  { source: "starter", title: "Qwen2.5 0.5B", text: "Small and quick to download" },
 ];
 export function Add() {
-  const { models, job, starter, local_qwen4, remote } = S.snap;
+  const { models, job, local_qwen4, remote } = S.snap;
   const [source, setSource] = useState("");
   const working = job && ["import", "download"].includes(job.kind);
   const find = (e) => {
@@ -32,7 +31,7 @@ export function Add() {
     if (source.trim()) call("add", { source });
   };
   const suggested = SUGGESTED.filter((s) => !models.some((m) => m.title.startsWith(s.title))).map((s) =>
-    local_qwen4 && s.source !== "starter" ? { ...s, source: "local-qwen4", text: "Already in your project folder" } : s,
+    local_qwen4 ? { ...s, source: "local-qwen4", text: "Already in your project folder" } : s,
   );
   return html`<${Page} title="Add a model" class="add">
     ${working && html`<${Progress} job=${job} />`}
@@ -71,7 +70,7 @@ export function Add() {
                 <${Logo} title=${s.title} size=${20} />
                 <span class="grow"><b>${s.title}</b><small>${s.text}</small></span>
                 <${Button} disabled=${!!job} onClick=${() => call("add", { source: s.source })}>
-                  ${s.source === "local-qwen4" || (s.source === "starter" && starter) ? "Add" : "See files"}
+                  ${s.source === "local-qwen4" ? "Add" : "See files"}
                 <//>
               </li>`,
             )}
@@ -194,6 +193,8 @@ export function Model({ id }) {
 
     ${loading
       ? html`<${Progress} job=${job} />`
+      : setup.status === "checking"
+        ? html`<p class="alert" role="status">${setup.headline}</p>`
       : stuck
         ? html`<p class="alert bad" role="status">
             <${Icon} name="triangle-alert" /><span><b>${setup.headline}</b>${setup.issue && ` ${setup.issue}`}</span>
@@ -208,7 +209,7 @@ export function Model({ id }) {
           </div>`}
 
     <section class=${cx("plates", setup.banks.length === 1 && "one")}>
-      ${setup.banks.map((b) => html`<${Bank} key=${b.kind} bank=${b} setup=${setup} />`)}
+      ${setup.total > 0 && setup.banks.map((b) => html`<${Bank} key=${b.kind} bank=${b} setup=${setup} />`)}
     </section>
 
     <section class="controls">

@@ -83,7 +83,6 @@ pub struct Studio {
     device: Device,
     engine: Option<Engine>,
     last_active: Instant,
-    starter: Option<PathBuf>,
     local_qwen4: Option<PathBuf>,
     remote: Vec<Download>,
     servers: Vec<Engine>,
@@ -105,7 +104,6 @@ impl Core {
     ) -> App {
         let studio = crate::studio_dir();
         let root = studio.parent().unwrap_or(&studio);
-        let sample = root.join("models/qwen2.5-0.5b-instruct-q4_k_m.gguf");
         let first = root.join("research/qwen4-35b-a3b/frontier/refresh/exact93/Qwen4-35B-A3B-MSC-Unified-00001-of-00002.gguf");
         Arc::new(Self {
             state: Mutex::new(Studio {
@@ -115,7 +113,6 @@ impl Core {
                 device: Device::default(),
                 engine: None,
                 last_active: Instant::now(),
-                starter: sample.is_file().then_some(sample),
                 local_qwen4: model::parts(&first)
                     .is_ok_and(|parts| parts.iter().all(|p| p.is_file()))
                     .then_some(first),

@@ -134,7 +134,6 @@ impl Studio {
             "updates": self.update_view(),
             "api": self.api_view(),
             "warm": self.warm_disk && (self.job.is_some() || loaded.is_some()),
-            "starter": self.starter.is_some(),
             "local_qwen4": self.local_qwen4.is_some()
                 && !self.book.models.iter().any(|m| m.unified),
         })
