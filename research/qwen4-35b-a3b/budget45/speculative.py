@@ -233,6 +233,18 @@ def speculate(lib,args,tokens,ids,w,lev,stats,gaps,digests,decode,digest):
                     info['pruned']+=k-len(offers)
                     k=len(offers)
                     break
+        if batch:
+            # The preceding row predicts an offered end token. A match
+            # ends generation and a mismatch ends this trial, so no row
+            # starting with that token (or beyond it) can be committed.
+            for i,offer in enumerate(offers):
+                if lib.live_eog(offer):
+                    info['pruned']+=k-i
+                    offers=offers[:i]
+                    k=i
+                    if span_start is not None and span_start>=k:
+                        span_start=None
+                    break
         info['draft_s']+=time.monotonic()-t
         info['cycles']+=1
         info['proposed']+=k

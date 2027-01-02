@@ -18,6 +18,8 @@ pub struct Book {
     #[serde(default)]
     pub ram_limit_gib: u32,
     #[serde(default)]
+    pub more_vram: bool,
+    #[serde(default)]
     pub windows_backend: crate::native::WindowsBackend,
     #[serde(default)]
     pub server: crate::app::api::Options,
@@ -169,8 +171,11 @@ impl Thread {
         if !self.name.is_empty() {
             return self.name.clone();
         }
+        // "Hi" says nothing about a chat. Use the first real message.
         self.turns
-            .first()
+            .iter()
+            .find(|t| t.question.split_whitespace().nth(2).is_some())
+            .or(self.turns.first())
             .map(|t| {
                 t.question
                     .lines()

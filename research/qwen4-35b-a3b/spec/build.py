@@ -80,7 +80,7 @@ def build():
     link(DF,dict(slots=slots,host=host,gpu=gpu,scratch=scratch,overhead=1360<<20))
 
 
-def link(cuda, result, graph=None):
+def link(cuda, result, graph=None, context=None):
     if graph is None:
         graph = edit((DF/"graph.cpp").read_text(),
                      'tn(LLM_TENSOR_TOKEN_EMBD, "weight"), { n_embd, n_vocab }, 0);',
@@ -95,6 +95,10 @@ def link(cuda, result, graph=None):
     for unit,repl in (("llama-memory-recurrent","recurrent"),("llama-memory-hybrid-idx","archive-index"),
                       ("llama-context","context")):
         objs[objs.index(OBJ/(unit+".cpp.o"))] = DF/(repl+".o")
+    if context:
+        (WORK/"context.cpp").write_text(context)
+        subprocess.run([*flags,"-c",WORK/"context.cpp","-o",WORK/"context.o"],check=True)
+        objs[objs.index(DF/"context.o")] = WORK/"context.o"
     library = WORK/"live.so"
     subprocess.run([*flags,"-DBUDGET45_DENSE","-DBUDGET45_SPECULATIVE","-DBUDGET45_NATIVE_SWAP",
                     "-shared","-o",library,WORK/"runtime.cpp",WORK/"graph.o",*objs,DF/"native_swap.o",

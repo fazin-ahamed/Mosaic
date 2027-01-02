@@ -83,7 +83,6 @@ pub struct Studio {
     device: Device,
     engine: Option<Engine>,
     last_active: Instant,
-    starter: Option<PathBuf>,
     local_qwen4: Option<PathBuf>,
     remote: Vec<Download>,
     servers: Vec<Engine>,
@@ -105,7 +104,6 @@ impl Core {
     ) -> App {
         let studio = crate::studio_dir();
         let root = studio.parent().unwrap_or(&studio);
-        let sample = root.join("models/qwen2.5-0.5b-instruct-q4_k_m.gguf");
         let first = root.join("research/qwen4-35b-a3b/frontier/refresh/exact93/Qwen4-35B-A3B-MSC-Unified-00001-of-00002.gguf");
         Arc::new(Self {
             state: Mutex::new(Studio {
@@ -115,7 +113,6 @@ impl Core {
                 device: Device::default(),
                 engine: None,
                 last_active: Instant::now(),
-                starter: sample.is_file().then_some(sample),
                 local_qwen4: model::parts(&first)
                     .is_ok_and(|parts| parts.iter().all(|p| p.is_file()))
                     .then_some(first),
@@ -235,6 +232,8 @@ impl Core {
         let mut s = self.lock();
         if let Ok(t) = s.book.thread(id) {
             t.draft = text;
+            // Typing counts as use. Don't put the model to sleep mid-sentence.
+            s.last_active = Instant::now();
         }
     }
 }
@@ -279,6 +278,7 @@ impl Studio {
             .unwrap_or(&self.device)
             .clone()
             .with_limit(self.book.ram_limit_gib)
+            .with_more_vram(self.book.more_vram)
     }
     fn preferred_gpu(&self, m: &Model, ctx: u32, goal: Goal) -> bool {
         m.unified
@@ -309,9 +309,17 @@ impl Studio {
         let ctx = last.map_or((if m.unified { 8192 } else { 4096 }).min(m.limit), |t| {
             t.config.ctx
         });
+        // Start with the smaller local verifier when Balanced has no room.
+        let dev = self.setup_device();
+        let full = m.unified && Plan::new(m, &dev, ctx, true, Goal::Balanced).over();
+        let goal = if full && crate::engine::cached_draft(m, &dev, ctx).is_some() {
+            Goal::DFlash
+        } else {
+            Goal::Balanced
+        };
         Choice {
             ctx,
-            goal: Goal::Balanced,
+            goal,
             automatic: last.is_none(),
             gpu: last.map_or_else(
                 || self.preferred_gpu(m, ctx, Goal::Balanced),
@@ -681,13 +689,15 @@ impl Studio {
         )
     }
     fn config(&self, m: &Model, c: Choice) -> Config {
+        let slots = self.plan(m, c).slots;
         Config {
             ram_limit_gib: self.book.ram_limit_gib,
+            more_vram: slots == crate::mosaic::PAGED && self.book.more_vram,
             backend: self.device.backend,
             model: m.clone(),
-            ctx: c.ctx,
+            ctx: crate::mosaic::window(c.ctx, slots),
             gpu: c.gpu,
-            slots: self.plan(m, c).slots,
+            slots,
         }
     }
     /// `check` repeats the three-answer comparison. `original` skips it and
@@ -742,61 +752,54 @@ impl Studio {
             .map(|t| (t.device.clone(), t.build.clone()));
         let home = self.home.clone();
         let active = self.engine.take();
-        self.task(
-            core,
-            "Starting local worker",
-            "load",
-            None,
-            move |tx| async move {
-                let update = |s: &str| {
-                    let _ = tx.try_send(Event::Progress(s.into()));
-                };
-                let engine = if let Some(e) = current {
-                    e
-                } else {
-                    if let Some(e) = active {
-                        update("Unloading previous model");
-                        e.release().await?;
-                    }
-                    Engine::start(cfg, &home, |s| {
-                        ensure!(!tx.is_closed(), "Cancelled");
-                        update(s);
-                        Ok(())
-                    })
-                    .await?
-                };
-                // Re-run the check when the driver, GPU or worker changed.
-                let known = saved.is_some_and(|(device, build)| {
-                    device == engine.device && build == engine.build
-                });
-                if engine.config.as_ref().is_some_and(|c| c.model.unified)
-                    || original
-                    || (known && !check)
-                {
-                    return Ok(Event::Ready(engine, None, None));
+        self.task(core, "Starting", "load", None, move |tx| async move {
+            let update = |s: &str| {
+                let _ = tx.try_send(Event::Progress(s.into()));
+            };
+            let engine = if let Some(e) = current {
+                e
+            } else {
+                if let Some(e) = active {
+                    update("Unloading previous model");
+                    e.release().await?;
                 }
-                match engine.compare(update).await {
-                    Ok(trial) => {
-                        let note = trial.cache.then(|| {
-                            "All three check answers matched. Prompt caching is on.".into()
-                        });
-                        Ok(Event::Ready(engine, Some(trial), note))
-                    }
-                    // A model that misses the arithmetic check can still chat.
-                    // Only a worker that stopped is a failed load.
-                    Err(err) => {
-                        if let Some(message) = engine.exit_message() {
-                            bail!("{message}")
-                        }
-                        Ok(Event::Ready(
-                            engine,
-                            None,
-                            Some(format!("Loaded without prompt caching. {err}")),
-                        ))
-                    }
+                Engine::start(cfg, &home, |s| {
+                    ensure!(!tx.is_closed(), "Cancelled");
+                    update(s);
+                    Ok(())
+                })
+                .await?
+            };
+            // Re-run the check when the driver, GPU or worker changed.
+            let known = saved
+                .is_some_and(|(device, build)| device == engine.device && build == engine.build);
+            if engine.config.as_ref().is_some_and(|c| c.model.unified)
+                || original
+                || (known && !check)
+            {
+                return Ok(Event::Ready(engine, None, None));
+            }
+            match engine.compare(update).await {
+                Ok(trial) => {
+                    let note = trial
+                        .cache
+                        .then(|| "All three check answers matched. Prompt caching is on.".into());
+                    Ok(Event::Ready(engine, Some(trial), note))
                 }
-            },
-        )
+                // A model that misses the arithmetic check can still chat.
+                // Only a worker that stopped is a failed load.
+                Err(err) => {
+                    if let Some(message) = engine.exit_message() {
+                        bail!("{message}")
+                    }
+                    Ok(Event::Ready(
+                        engine,
+                        None,
+                        Some(format!("Loaded without prompt caching. {err}")),
+                    ))
+                }
+            }
+        })
     }
 
     fn wake(&mut self, core: &App, engine: Engine) -> Result<()> {

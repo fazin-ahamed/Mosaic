@@ -131,6 +131,14 @@ class SpeculationTests(unittest.TestCase):
                 self.assertEqual(trials[0][1],width)
                 self.assertTrue(all(n<=width for _,n in trials))
 
+    def test_block_stops_before_unusable_end_rows(self):
+        for eos in range(2,9):
+            trials=self.check(True,7,8,15,eos=eos)
+            self.assertEqual([n for _,n in trials],[eos-1])
+        # A wrong draft end must still emit the target's correction.
+        trials=self.check(True,3,1,9,eos=999)
+        self.assertEqual([n for _,n in trials],[1]*8)
+
     def test_no_trial_straddles_pool_or_cache_growth(self):
         for k in (1,3,7):
             for miss in (1,2,k+1):

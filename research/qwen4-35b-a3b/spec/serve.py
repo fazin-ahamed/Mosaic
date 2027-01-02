@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 import threading
+import time
 
 
 def timings(row):
@@ -113,7 +114,12 @@ def serve(port,lease,parent,complete,render,decode,window=8192):
     try:
         with HTTPServer(("127.0.0.1",port),Handler) as server:
             server.timeout=.1
+            maintain=getattr(complete,"maintain",None)
+            checked=time.monotonic()
             while alive():
                 server.handle_request()
+                if maintain and alive() and time.monotonic()-checked>=1.:
+                    maintain()
+                    checked=time.monotonic()
     finally:
         done.set()

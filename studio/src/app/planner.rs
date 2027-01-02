@@ -33,6 +33,9 @@ pub struct Plan {
     pub slots: u64,
 }
 impl Plan {
+    pub fn over(&self) -> bool {
+        self.ram.over() || self.gpu.is_some_and(Bank::over)
+    }
     pub fn new(m: &Model, dev: &Device, ctx: u32, gpu: bool, goal: Goal) -> Self {
         if goal == Goal::DFlash
             && let Some(slots) = crate::engine::cached_draft(m, dev, ctx)

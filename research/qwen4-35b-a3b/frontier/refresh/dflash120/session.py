@@ -85,8 +85,9 @@ def prepare(lib,args,tok):
     if lib.live_fixed_begin(ptr(slots),ptr(prior)):
         raise RuntimeError('fixed bank setup failed')
     start=PREFIX if args.mode=='suite' else 0
+    pace=getattr(args,"prefill_pace",cool)
     for j in range(start,len(tok),128):
-        cool(82000,81000)
+        pace(82000,81000)
         part=tok[j:j+128]
         ids=np.empty((40,len(part),8),np.int32)
         weights=np.empty_like(ids,np.float32)

@@ -1,6 +1,5 @@
 import {
-  html, S, set, call, useEffect, useState,
-  Icon, Button, Segments, Switch, Tiles, bytes, kilo, count, cx, copy, toast,
+  html, S, call, Bar, Button, Segments, Switch, bytes, kilo, count, cx, copy, toast,
 } from "./lib.js";
 import { Page, RamLimit } from "./models.js";
 
@@ -17,30 +16,26 @@ const DRAFTING = [
   ["Expert cache", 48.8, "All tokens matched"],
   ["Cache and drafting", 60.14, "0 of 8 replies matched"],
 ];
-export function Benchmarks() {
+function Benchmarks() {
   const { trials } = S.snap;
-  return html`<${Page} title="Benchmarks" lead="Measured results, with the conditions they were measured under.">
+  return html`<${Page} title="Benchmarks">
     ${trials.length > 0 &&
     html`<section>
-      <h2>On this computer</h2>
-      <p class="sub">
-        Three short answers, timed with and without prompt caching. Caching is used only when every token matches and it is
-        over 10% faster. This doesn't measure sustained speed.
-      </p>
-      <ul class="trials">
+      <h2>Caching on this computer</h2>
+      <ul class="rows">
         ${trials
           .map((t, index) => ({ ...t, index }))
           .reverse()
           .map((t) => html`<${Trial} key=${t.index} trial=${t} />`)}
       </ul>
+      <p class="note">Three short answers. Caching stays on only if every token matches and it is over 10% faster.</p>
     </section>`}
     <section>
       <h2>Qwen4 35B A3B, Unified</h2>
-      <p class="sub">Recorded on Linux with an RTX 3060 12 GB and an 8K context. Your speed will differ.</p>
       <table class="data">
         <thead>
           <tr>
-            <th>Profile</th><th class="num">Decode</th><th class="num">With prompt and HTTP</th><th class="num">RAM</th><th class="num">GPU memory</th>
+            <th>Mode</th><th class="num">Decode</th><th class="num">With prompt and HTTP</th><th class="num">RAM</th><th class="num">GPU</th>
           </tr>
         </thead>
         <tbody>
@@ -55,23 +50,21 @@ export function Benchmarks() {
           )}
         </tbody>
       </table>
+      <p class="note">Recorded on Linux with an RTX 3060 12 GB at 8K context. Your speed will differ.</p>
     </section>
     <section>
       <h2>Caching and drafting study</h2>
-      <p class="sub">
-        An earlier runtime on the same computer. Drafting was faster, but its replies differed from the reference, so it
-        isn't used by default.
-      </p>
       <ul class="bars">
         ${DRAFTING.map(
           ([name, speed, note]) => html`<li key=${name}>
             <span><b>${name}</b><small>${note}</small></span>
-            <${Tiles} parts=${[["weights", speed]]} total=${64} tiles=${32} label=${`${speed} tokens per second`} />
+            <div class="track"><i style=${{ width: `${(speed / 64) * 100}%` }}></i></div>
             <b class="num">${speed.toFixed(2)}<small> tok/s</small></b>
           </li>`,
         )}
       </ul>
-      <${Button} icon="external-link" onClick=${() => call("open_link", { url: STUDY })}>Read the full study<//>
+      <p class="note">An earlier runtime on the same computer. Drafting was faster, but its replies differed from the reference.</p>
+      <div class="row"><${Button} icon="external-link" onClick=${() => call("open_link", { url: STUDY })}>Full study<//></div>
     </section>
   <//>`;
 }
@@ -115,17 +108,59 @@ const Row = ({ title, hint, children }) => html`<div class="setting">
 const BACKENDS = {
   windows: [["auto", "Automatic"], ["cuda", "CUDA"], ["vulkan", "Vulkan"], ["hip", "ROCm (HIP)"]],
 };
-export function Settings() {
+export const SETTINGS = [
+  ["general", "settings", "General"],
+  ["computer", "cpu", "This computer"],
+  ["updates", "download", "Updates"],
+  ["benchmarks", "gauge", "Benchmarks"],
+];
+export function Settings({ part = "general" }) {
   const { snap } = S;
   const { prefs, device: d, engine } = snap;
+  const flag = (name, title, hint) => html`<${Row} title=${title} hint=${hint}>
+    <${Switch} label=${title} on=${prefs[name]} onChange=${(on) => call("set_flag", { name, on })} />
+  <//>`;
   const limits = {
     limit: prefs.ram_limit_gib,
     max: Math.max(2, Math.floor(d.total / 2 ** 30) - (snap.native ? 2 : 10)),
     auto: d.auto_ram,
   };
-  return html`<${Page} title="Settings">
+  if (part === "benchmarks") return html`<${Benchmarks} />`;
+  if (part === "updates")
+    return html`<${Page} title="Updates">
+      <section><${Updates} /> ${flag("updates", "Check daily", "Asks GitHub. Nothing installs without you.")}</section>
+      <p class="note">Mosaic ${snap.version} for ${{ windows: "Windows", macos: "macOS", linux: "Linux" }[snap.os] || snap.os}</p>
+    <//>`;
+  if (part === "computer")
+    return html`<${Page} title="This computer">
+      <section>
+        <${Row}
+          title=${d.adapter || (d.checked ? "No supported GPU" : "Checking")}
+          hint=${d.vram
+            ? `${bytes(d.gpu_free)} of ${bytes(d.vram)} free${d.driver ? ` \u00b7 driver ${d.driver}` : ""}`
+            : d.adapter
+              ? d.backend
+              : "Models run on the CPU"}
+        >
+          <${Button} icon="refresh-cw" onClick=${() => call("refresh")}>Check again<//>
+        <//>
+        <${Row} title="RAM" hint=${d.checked ? `${bytes(d.free)} of ${bytes(d.total)} free` : "Checking"} />
+        ${d.checked && html`<${RamLimit} ram=${limits} />`}
+        ${BACKENDS[snap.os] &&
+        html`<${Row} title="GPU backend" hint=${prefs.forced_backend && `Set to ${prefs.forced_backend} by MOSAIC_BACKEND`}>
+          <${Segments}
+            label="GPU backend"
+            value=${prefs.backend}
+            disabled=${!!prefs.forced_backend || snap.busy}
+            options=${BACKENDS[snap.os]}
+            onChange=${(backend) => call("set_backend", { backend })}
+          />
+        <//>`}
+        ${snap.os === "linux" && flag("pacing", "Pace SSD reads", "Loads slower, keeps the drive cooler")}
+      </section>
+    <//>`;
+  return html`<${Page} title="General">
     <section>
-      <h2>Appearance</h2>
       <${Row} title="Theme">
         <${Segments}
           label="Theme"
@@ -134,65 +169,18 @@ export function Settings() {
           onChange=${(theme) => call("set_theme", { theme })}
         />
       <//>
-      <${Row} title="Reduce motion" hint="Turns off animation in Mosaic.">
-        <${Switch} label="Reduce motion" on=${prefs.no_motion} onChange=${(on) => call("set_flag", { name: "no_motion", on })} />
-      <//>
-    </section>
-    <section>
-      <h2>This computer</h2>
-      <${Row}
-        title=${d.adapter || (d.checked ? "No supported GPU found" : "Checking")}
-        hint=${d.vram
-          ? `${bytes(d.gpu_free)} of ${bytes(d.vram)} GPU memory free${d.driver ? `, driver ${d.driver}` : ""}`
-          : d.adapter
-            ? `Used through ${d.backend}.`
-            : "Models run on the CPU."}
-      >
-        <${Button} icon="refresh-cw" onClick=${() => call("refresh")}>Check again<//>
-      <//>
-      <${Row} title=${d.checked ? `${bytes(d.total)} RAM` : "RAM"} hint=${d.checked ? `${bytes(d.free)} available now` : "Checking"} />
-      ${BACKENDS[snap.os] &&
-      html`<${Row}
-        title="GPU backend"
-        hint=${prefs.forced_backend
-          ? `Set to ${prefs.forced_backend} by MOSAIC_BACKEND.`
-          : "Automatic tests the packaged workers and picks the best one that runs."}
-      >
-        <${Segments}
-          label="GPU backend"
-          value=${prefs.backend}
-          disabled=${!!prefs.forced_backend || snap.busy}
-          options=${BACKENDS[snap.os]}
-          onChange=${(backend) => call("set_backend", { backend })}
-        />
-      <//>`}
-      ${d.checked && html`<${RamLimit} ram=${limits} />`}
-      ${snap.os === "linux" &&
-      html`<${Row} title="Pace SSD reads" hint="Slows model loading to keep the drive cooler.">
-        <${Switch} label="Pace SSD reads" on=${prefs.pacing} onChange=${(on) => call("set_flag", { name: "pacing", on })} />
-      <//>`}
-    </section>
-    <section>
-      <h2>Updates</h2>
-      <${Updates} />
-      <${Row} title="Check for updates" hint="Asks GitHub once a day. Nothing installs without you.">
-        <${Switch} label="Check for updates" on=${prefs.updates} onChange=${(on) => call("set_flag", { name: "updates", on })} />
-      <//>
-    </section>
-    <section>
-      <h2>Your data</h2>
+      ${flag("no_motion", "Reduce motion")}
       <${Row} title="Chats and settings" hint=${snap.home}>
         <${Button} onClick=${() => call("reveal", { what: "library", id: null })}>Show in folder<//>
       <//>
       ${engine?.log &&
-      html`<${Row} title="Worker log" hint="Useful when a model fails to load.">
+      html`<${Row} title="Model log">
         <${Button} onClick=${() => call("reveal", { what: "log", id: null })}>Show in folder<//>
       <//>`}
     </section>
-    <p class="version">Mosaic ${snap.version} for ${{ windows: "Windows", macos: "macOS", linux: "Linux" }[snap.os] || snap.os}</p>
   <//>`;
 }
-export function Updates() {
+function Updates() {
   const { updates: u, busy } = S.snap;
   const act = (action) => () => call("update_action", { action });
   const view = {
@@ -215,5 +203,5 @@ export function Updates() {
       ${["idle", "current", "failed"].includes(u.phase) && html`<${Button} onClick=${act("check")}>Check now<//>`}
     <//>
     ${u.phase === "downloading" &&
-    html`<${Tiles} parts=${[["weights", u.percent]]} total=${100} tiles=${50} label=${`${u.percent}% downloaded`} />`}`;
+    html`<${Bar} percent=${u.percent} />`}`;
 }

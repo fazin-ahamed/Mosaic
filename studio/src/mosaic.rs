@@ -86,6 +86,14 @@ pub fn speculative(slots: u64) -> bool {
 }
 const DFLASH_BANK: u64 = 3_928_227_840;
 pub const LONG: u32 = 131072;
+// The local verifier is qualified at 8K and 128K. Sizes in between load its 128K window.
+pub fn window(ctx: u32, slots: u64) -> u32 {
+    if slots == PAGED && ctx > 8192 && draft_window(ctx) {
+        LONG
+    } else {
+        ctx
+    }
+}
 const BASE: u64 = 10991 + 7 * 206 - 990 - 285;
 const MANIFEST: &str = include_str!("../msc.sha256");
 const DIST_MANIFEST: &str = include_str!("../msc-dist.sha256");
@@ -135,6 +143,7 @@ impl Ring {
     // Minimize pinned layers under 8 GiB, except for the opt-in 24x83
     // speed profile from the serial study. Cap its mirror at longer contexts.
     pub fn new(ctx: u32, slots: u64) -> Self {
+        let ctx = window(ctx, slots);
         let kv = ContextBytes::for_window(ctx).payload().div_ceil(MIB);
         if file_backed(slots) && draft_window(ctx) {
             // Keep cold experts file-backed and reserve draft and recurrent scratch
@@ -243,7 +252,8 @@ impl Ring {
         dev.gpu_free.saturating_sub(1920 * MIB).min(8 * GIB)
     }
     pub fn compact(self, dev: &Device) -> bool {
-        self.slots == LOW_MEMORY || self.slots == PAGED && dev.gpu_free < 19 * GIB / 2
+        self.slots == LOW_MEMORY
+            || self.slots == PAGED && (!dev.more_vram || dev.gpu_free < 19 * GIB / 2)
     }
     pub fn estimated_device(self, dev: &Device) -> u64 {
         if self.slots == PAGED && self.compact(dev) {
@@ -258,7 +268,7 @@ impl Ring {
     pub fn estimated_host(self, dev: &Device) -> u64 {
         if self.slots == PAGED {
             let bank = if self.compact(dev) {
-                3200 * MIB
+                3840 * MIB
             } else if self.kv == ContextBytes::for_window(LONG).payload() {
                 CACHE_MAX
             } else {
@@ -349,7 +359,14 @@ impl Pressure {
         ctx == LONG && self.free < 1536 * MIB
     }
     pub fn should_sleep(self, prev: Option<Self>, idle: std::time::Duration) -> bool {
-        idle.as_secs() >= 15 * 60 || (idle.as_secs() >= 5 && self.busy(prev.unwrap_or(self)))
+        // Reloading takes a minute, so only the last GiB above the supervisor's
+        // 8 GiB floor is worth a quick release. Ordinary pressure waits longer.
+        match idle.as_secs() {
+            900.. => true,
+            60.. => self.busy(prev.unwrap_or(self)),
+            5.. => self.available < 9 * GIB,
+            _ => false,
+        }
     }
     pub fn busy(self, prev: Self) -> bool {
         self.available < 11 * GIB || self.stalled_since(prev)
@@ -540,22 +557,15 @@ mod tests {
         assert!(!swapped.stalled_since(swapped));
         assert!(!sleep(ok, 899));
         assert!(sleep(ok, 900));
-        assert!(sleep(
-            Pressure {
-                available: 10 * GIB,
-                ..ok
-            },
-            5
-        ));
-        assert!(sleep(
-            Pressure {
-                swap_pages: 2048,
-                ..ok
-            },
-            8
-        ));
-        assert!(sleep(Pressure { full: 0.5, ..ok }, 6));
-        assert!(!sleep(Pressure { full: 0.8, ..ok }, 4));
+        for (available, secs) in [(10 * GIB, 60), (8 * GIB, 5)] {
+            let tight = Pressure { available, ..ok };
+            assert!(sleep(tight, secs));
+            assert!(!sleep(tight, secs - 1));
+        }
+        assert!(sleep(swapped, 60));
+        assert!(!sleep(swapped, 59));
+        assert!(sleep(Pressure { full: 0.5, ..ok }, 60));
+        assert!(!sleep(Pressure { full: 0.8, ..ok }, 59));
     }
 
     #[test]
@@ -662,6 +672,8 @@ CPU_Mapped model buffer size = 272.81 MiB";
             dev.gpu_free -= 1;
             assert!(ring.check(&dev, ctx).is_err());
             dev.gpu_free = 19 * GIB / 2;
+            assert!(ring.compact(&dev));
+            dev.more_vram = true;
             assert!(!ring.compact(&dev));
             assert_eq!(ring.estimated_device(&dev), 7808 * MIB);
             dev.free = 21 * GIB;
@@ -680,7 +692,13 @@ CPU_Mapped model buffer size = 272.81 MiB";
                 )
             );
         }
-        assert_ne!(Ring::new(16384, PAGED).slots, PAGED);
+        for ctx in [16384, 32768, 65536] {
+            assert_eq!(window(ctx, PAGED), LONG);
+            assert_eq!(window(ctx, BUNDLED), ctx);
+            assert_eq!(Ring::new(ctx, PAGED).kv, Ring::new(LONG, PAGED).kv);
+        }
+        assert_eq!(window(8192, PAGED), 8192);
+        assert_eq!(window(4096, PAGED), 4096);
     }
 
     #[test]

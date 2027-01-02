@@ -140,10 +140,6 @@ pub fn add(app: State<App>, source: String) -> Reply<()> {
             let path = s.local_qwen4.clone().context("Files not found")?;
             s.import(core, path)
         }
-        "starter" => match s.starter.clone() {
-            Some(path) => s.import(core, path),
-            None => s.resolve(core, hub::SMALL.into()),
-        },
         _ => s.resolve(core, source),
     }))
 }
@@ -190,6 +186,13 @@ pub fn refresh(app: State<App>) {
 pub fn set_ram_limit(app: State<App>, gib: u32) {
     app.update(|s, core| {
         s.book.ram_limit_gib = gib;
+        s.save(core)
+    })
+}
+#[tauri::command]
+pub fn set_more_vram(app: State<App>, on: bool) {
+    app.update(|s, core| {
+        s.book.more_vram = on;
         s.save(core)
     })
 }

@@ -36,6 +36,8 @@ pub struct Model {
 #[derive(Clone, Default, Debug)]
 pub struct Device {
     pub ram_limit_gib: u32,
+    // Let the local DFlash2 worker use 8 GiB of GPU memory instead of 6.
+    pub more_vram: bool,
     pub backend: crate::native::WindowsBackend,
     pub total: u64,
     pub free: u64,
@@ -50,6 +52,10 @@ pub struct Device {
 impl Device {
     pub fn with_limit(mut self, limit: u32) -> Self {
         self.ram_limit_gib = limit;
+        self
+    }
+    pub fn with_more_vram(mut self, on: bool) -> Self {
+        self.more_vram = on;
         self
     }
     pub fn ram_cap(&self) -> u64 {
@@ -427,16 +433,14 @@ fn shard_hash(path: &Path, progress: impl FnMut(u64) -> Result<()>) -> Result<St
 pub fn inspect_with_status(path: &Path, progress: impl Fn(&str) -> Result<()>) -> Result<Model> {
     let mut previous = 0;
     let mut last_percent = None;
-    progress("Verifying model files")?;
+    progress("Verifying")?;
     inspect(path, |n, total| {
         let percent = n * 100 / total;
         if previous == n {
-            progress(&format!(
-                "Verified {percent}% · Waiting for memory or storage to settle"
-            ))?;
+            progress(&format!("Waiting to verify  {percent}%"))?;
             last_percent = None;
         } else if last_percent != Some(percent) {
-            progress(&format!("Verifying model files  {percent}%"))?;
+            progress(&format!("Verifying  {percent}%"))?;
             last_percent = Some(percent);
         }
         previous = n;

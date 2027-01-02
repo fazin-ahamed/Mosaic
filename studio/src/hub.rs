@@ -8,7 +8,6 @@ use std::{
     time::Duration,
 };
 
-pub const SMALL: &str = "Qwen/Qwen2.5-0.5B-Instruct-GGUF";
 #[derive(Clone, Debug)]
 pub struct Download {
     pub repo: String,

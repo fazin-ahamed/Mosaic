@@ -1,13 +1,24 @@
 import {
   html, render, S, set, call, listen, onRedraw, toast, dismiss, ask, appWindow,
-  useEffect, useRef, useState, Icon, Button, Dialog, Menu, Item, Mark, Tiles, cx, kilo, mac, MOD,
+  useEffect, useRef, useState, Icon, Logo, Button, Dialog, Menu, Item, Mark, cx, bytes, mac, MOD,
 } from "./lib.js";
-import { Chat, refresh, delta, awake, openPicker, focusInput } from "./chat.js";
-import { Models, Model } from "./models.js";
-import { Benchmarks, Settings } from "./pages.js";
-import { Server } from "./server.js";
+import { Chat, ModelPicker, refresh, delta, awake, focusInput } from "./chat.js";
+import { Add, Model, Progress, openModel } from "./models.js";
+import { Settings, SETTINGS } from "./pages.js";
+import { Server, SERVER } from "./server.js";
 
-const nav = (name) => set({ page: { name, id: S.page.id }, palette: false });
+const nav = (name, part) => {
+  const { id, model } = S.page;
+  if (name === "chat" && !id) return newest();
+  set({ page: { name, id, model, part }, palette: false });
+};
+// "Models" is the last model you looked at, or the loaded one.
+function shown() {
+  const { models, engine } = S.snap;
+  const has = (id) => models.some((m) => m.id === id) && id;
+  return has(S.page.model) || has(engine?.model) || models[0]?.id;
+}
+const tabOf = (name) => (["model", "add"].includes(name) ? "models" : name);
 function openChat(id) {
   const same = S.view?.id === id;
   set({ page: { name: "chat", id }, view: same ? S.view : null, palette: false });
@@ -17,6 +28,15 @@ function openChat(id) {
 async function newChat() {
   const id = await call("new_thread");
   if (id) openChat(id);
+}
+// A chat in a folder. Without a path, ask for one.
+async function newIn(path) {
+  const id = await call("new_thread");
+  if (!id) return;
+  const ok = path
+    ? (await call("attach_project", { id, path })) !== undefined
+    : await call("pick", { kind: "project", thread: id });
+  if (ok) openChat(id);
 }
 
 // Every state event carries the whole snapshot, so a missed one can't matter.
@@ -53,18 +73,22 @@ function App() {
   onRedraw(() => tick((n) => n + 1));
   const { snap, page } = S;
   if (!snap) return null;
+  const model = page.name === "models" ? shown() : page.model;
+  const adding = page.name === "add" || (page.name === "models" && !model);
   return html`<div class=${cx("app", snap.prefs.folded && "folded")}>
-    <${Sidebar} />
+    <${Topbar} />
+    <${Sidebar} key=${tabOf(page.name)} tab=${tabOf(page.name)} model=${!adding && model} />
     <main>
-      <${Topbar} />
       ${snap.warm &&
       html`<p class="banner" role="status">
-        <${Icon} name="thermometer" />The SSD is near its temperature limit. Mosaic is slowing disk reads.
+        <${Icon} name="thermometer" />The drive is hot, so Mosaic is reading slower.
       </p>`}
-      ${page.name === "chat" && html`<${Chat} />`} ${page.name === "models" && html`<${Models} />`}
-      ${page.name === "model" && html`<${Model} key=${page.model} id=${page.model} />`}
-      ${page.name === "server" && html`<${Server} />`}
-      ${page.name === "benchmarks" && html`<${Benchmarks} />`} ${page.name === "settings" && html`<${Settings} />`}
+      ${page.name === "chat" &&
+      html`${S.view && (S.view.turns.length > 0 || S.view.project) && html`<${Title} key=${S.view.id} view=${S.view} />`}<${Chat} />`}
+      ${adding && html`<${Add} />`}
+      ${!adding && ["model", "models"].includes(page.name) && html`<${Model} key=${model} id=${model} />`}
+      ${page.name === "server" && html`<${Server} part=${page.part} />`}
+      ${page.name === "settings" && html`<${Settings} part=${page.part} />`}
     </main>
     ${S.palette && html`<${Palette} />`}
     ${S.dialog && html`<${Ask} key=${S.dialog.title} dialog=${S.dialog} />`}
@@ -86,8 +110,15 @@ function App() {
 }
 
 function Topbar() {
-  const { page, view, snap } = S;
-  const chat = page.name === "chat" && view;
+  const { page, snap } = S;
+  const u = snap.updates;
+  const tab = (name, label, extra) => html`<button
+    type="button"
+    aria-current=${tabOf(page.name) === name ? "page" : undefined}
+    onClick=${() => nav(name)}
+  >
+    ${label}${extra}
+  </button>`;
   const [full, setFull] = useState(false);
   useEffect(() => {
     const check = () => appWindow.isMaximized().then(setFull, () => {});
@@ -96,16 +127,32 @@ function Topbar() {
     return () => removeEventListener("resize", check);
   }, []);
   return html`<header class="topbar" data-tauri-drag-region>
+    <${Mark} size=${18} />
     <${Button}
       kind="ghost"
       icon="panel-left"
-      label=${snap.prefs.folded ? "Show chats" : "Hide chats"}
+      label=${snap.prefs.folded ? "Show sidebar" : "Hide sidebar"}
       aria-expanded=${!snap.prefs.folded}
       onClick=${() => call("set_flag", { name: "folded", on: !snap.prefs.folded })}
     />
-    ${chat && view.turns.length > 0
-      ? html`<${Title} view=${view} />`
-      : html`<span class="grow" data-tauri-drag-region></span>`}
+    <nav aria-label="Mosaic">
+      ${tab("chat", "Chat")} ${tab("models", "Models")}
+      ${tab("server", "Server", snap.api.running && html`<i class="dot on" title="Running"></i>`)}
+    </nav>
+    <span class="grow" data-tauri-drag-region></span>
+    ${["available", "downloading", "ready", "installed"].includes(u.phase) &&
+    html`<${Button} kind="ghost update" icon="download" size=${15} onClick=${() => nav("settings", "updates")}>
+      ${{ available: "Update", downloading: `${u.percent}%`, ready: "Install update", installed: "Restart" }[u.phase]}
+    <//>`}
+    <${ModelPicker} />
+    <${Button}
+      kind="ghost"
+      icon="settings"
+      size=${17}
+      label="Settings"
+      aria-current=${page.name === "settings" ? "page" : undefined}
+      onClick=${() => nav("settings")}
+    />
     ${!mac &&
     html`<div class="caption">
       <button type="button" aria-label="Minimize" onClick=${() => appWindow.minimize()}>
@@ -133,7 +180,10 @@ function Title({ view }) {
   };
   const input = useRef();
   useEffect(() => edit && input.current?.select(), [edit]);
-  return html`${edit
+  return html`<header class="bar">
+    ${view.project &&
+    html`<span class="where" title=${view.project}><${Icon} name="folder" size=${15} />${view.project_name}</span>`}
+    ${edit
       ? html`<input
           class="rename"
           ref=${input}
@@ -149,7 +199,7 @@ function Title({ view }) {
             }
           }}
         />`
-      : html`<h1 class="name" data-tauri-drag-region>${view.title}</h1>`}
+      : html`<h1 class="name" onDblClick=${() => setEdit(true)}>${view.title}</h1>`}
     <${Menu} width=${210} button=${(p) => html`<${Button} kind="ghost" icon="ellipsis" label="Chat options" ...${p} />`}>
       ${(close) => html`<${Item}
           icon="pencil"
@@ -168,7 +218,7 @@ function Title({ view }) {
           }}
         />`}
     <//>
-    <span class="grow" data-tauri-drag-region></span>`;
+  </header>`;
 }
 const confirmDelete = (t) =>
   ask({
@@ -207,90 +257,116 @@ function groups(threads) {
 const visible = () =>
   S.snap.threads.filter((t) => !t.hidden).sort((a, b) => b.updated - a.updated || b.id - a.id);
 
-function Sidebar() {
+const folded = new Set(); // projects closed in the sidebar
+function Sidebar({ tab, model }) {
   const { snap, page } = S;
-  const working = snap.job?.thread;
-  const tab = (name, icon, label, extra) => html`<button
-    type="button"
-    class="nav"
-    title=${label}
-    aria-current=${page.name === name || (name === "models" && page.name === "model") ? "page" : undefined}
-    onClick=${() => nav(name)}
-  >
-    <${Icon} name=${icon} size=${17} /><span>${label}</span>${extra}
-  </button>`;
-  return html`<aside>
-    <div class="brand" data-tauri-drag-region>
-      <${Mark} size=${18} /><span data-tauri-drag-region>Mosaic</span>
-    </div>
-    <nav class="places" aria-label="Mosaic">
-      ${tab("models", "boxes", "Models")}
-      ${tab("server", "server", "Server", snap.api.running && html`<i class="dot on"></i>`)}
-      ${tab("benchmarks", "gauge", "Benchmarks")}
-    </nav>
-    <div class="start">
-      <button type="button" class="nav new" title="New chat" onClick=${newChat}>
-        <${Icon} name="square-pen" size=${17} /><span>New chat</span><kbd>${MOD}N</kbd>
-      </button>
-      <button type="button" class="nav" title="Search" onClick=${() => set({ palette: true })}>
-        <${Icon} name="search" size=${17} /><span>Search</span><kbd>${MOD}K</kbd>
-      </button>
-    </div>
-    <nav class="chats" aria-label="Chats">
-      ${groups(visible()).map(
-        ([name, list]) => html`<section key=${name}>
-          <h2>${name}</h2>
-          ${list.map(
-            (t) => html`<button
+  const [find, setFind] = useState("");
+  const words = find.trim().toLowerCase().split(/\s+/);
+  const has = (...text) => words.every((w) => text.join(" ").toLowerCase().includes(w));
+  const top = (label, icon, title, run) => html`<div class="top">
+    <label><${Icon} name="search" size=${15} /><input
+      value=${find}
+      placeholder="Search"
+      aria-label=${label}
+      spellcheck=${false}
+      onInput=${(e) => setFind(e.currentTarget.value)}
+      onKeyDown=${(e) => e.key === "Escape" && setFind("")}
+    /></label>
+    <${Button} kind="ghost" icon=${icon} size=${17} label=${title} onClick=${run} />
+  </div>`;
+  const parts = { server: SERVER, settings: SETTINGS }[tab];
+  if (parts) {
+    const part = page.part || parts[0][0];
+    return html`<aside>
+      <nav class="list" aria-label="Sections">
+        ${parts.map(
+          ([id, icon, label]) => html`<button
+            type="button"
+            class="row-item"
+            key=${id}
+            aria-current=${part === id ? "page" : undefined}
+            onClick=${() => nav(tab, id)}
+          >
+            <${Icon} name=${icon} /><span>${label}</span>
+          </button>`,
+        )}
+      </nav>
+    </aside>`;
+  }
+  if (tab === "models") {
+    const { job } = snap;
+    const coming = job && ["import", "download"].includes(job.kind);
+    return html`<aside>
+      ${top("Search models", "plus", "Add a model", () => set({ page: { ...page, name: "add" } }))}
+      <nav class="list" aria-label="Models">
+        ${snap.models
+          .filter((m) => has(m.title, m.quant, m.arch))
+          .map(
+            (m) => html`<button
               type="button"
-              key=${t.id}
-              class="thread"
-              aria-current=${page.name === "chat" && page.id === t.id ? "page" : undefined}
-              onClick=${() => openChat(t.id)}
+              class="row-item tall"
+              key=${m.id}
+              aria-current=${model === m.id ? "page" : undefined}
+              onClick=${() => openModel(m.id)}
             >
-              <span>${t.title}</span>
-              ${t.project_name && html`<small>${t.project_name}</small>`}
-              ${t.waiting
-                ? html`<em>Needs you</em>`
-                : working === t.id && html`<${Mark} size=${11} live />`}
+              <${Logo} ...${m} size=${18} />
+              <span><b>${m.title}</b><small>${[m.quant, bytes(m.bytes)].filter(Boolean).join(" \u00b7 ")}</small></span>
+              ${m.loaded && html`<i class=${cx("dot", snap.engine?.sleeping ? "sleep" : "on")} title="Loaded"></i>`}
             </button>`,
           )}
+      </nav>
+      ${coming && page.name !== "add" && html`<${Progress} job=${job} />`}
+    </aside>`;
+  }
+  const chats = visible().filter((t) => has(t.title, t.project_name || ""));
+  const projects = new Map();
+  for (const t of chats) if (t.project) projects.set(t.project, [...(projects.get(t.project) || []), t]);
+  return html`<aside>
+    ${top("Search chats", "square-pen", `New chat (${MOD}N)`, newChat)}
+    <nav class="list" aria-label="Chats">
+      <section>
+        <h2><span>Projects</span><${Button} kind="ghost" icon="folder-plus" size=${15} label="Open a folder" onClick=${() => newIn()} /></h2>
+        ${[...projects].map(([path, list]) => {
+          const open = !folded.has(path) || !!find;
+          return html`<div class="project" key=${path}>
+            <button
+              type="button"
+              class="row-item"
+              title=${path}
+              aria-expanded=${open}
+              onClick=${() => {
+                open ? folded.add(path) : folded.delete(path);
+                set({});
+              }}
+            >
+              <${Icon} name=${open ? "folder-open" : "folder"} /><span>${list[0].project_name}</span>
+            </button>
+            <${Button} kind="ghost" icon="plus" size=${15} label=${`New chat in ${list[0].project_name}`} onClick=${() => newIn(path)} />
+            ${open && list.map((t) => html`<${Thread} key=${t.id} t=${t} />`)}
+          </div>`;
+        })}
+      </section>
+      ${groups(chats.filter((t) => !t.project)).map(
+        ([name, list]) => html`<section key=${name}>
+          <h2>${name}</h2>
+          ${list.map((t) => html`<${Thread} key=${t.id} t=${t} />`)}
         </section>`,
       )}
+      ${find && !chats.length && html`<p class="note pad">No matches</p>`}
     </nav>
-    <div class="foot">${tab("settings", "settings", "Settings")}</div>
-    <${Status} />
   </aside>`;
 }
-function Status() {
-  const { engine, job, updates: u } = S.snap;
-  const update = ["available", "downloading", "ready", "installed"].includes(u.phase);
-  const loading = job && job.thread == null;
-  return html`<div class="status">
-    ${update &&
-    html`<button type="button" class="update" onClick=${() => nav("settings")}>
-      <${Icon} name="download" size=${15} />
-      <span>${{ available: `Update to ${u.tag}`, downloading: `Downloading, ${u.percent}%`, ready: "Install the update", installed: "Restart to update" }[u.phase]}</span>
-    </button>`}
-    ${loading
-      ? html`<div class="engine" role="status">
-          <${Mark} size=${13} live />
-          <span class="grow"><b>${job.label.replace(/\s+/g, " ")}</b></span>
-          <${Button} kind="ghost" icon="x" size=${14} label="Cancel" onClick=${() => call("stop")} />
-        </div>`
-      : html`<button
-          type="button"
-          class="engine"
-          title=${engine?.device || "No model loaded"}
-          onClick=${() => (engine?.model ? set({ page: { ...S.page, name: "model", model: engine.model } }) : nav("models"))}
-        >
-          <i class=${cx("dot", engine?.sleeping ? "sleep" : engine && "on")}></i>
-          <span class="grow"
-            ><b>${engine ? engine.name : "No model loaded"}</b>
-            <small>${!engine ? "Choose one in Models" : engine.sleeping ? "Asleep to free memory" : engine.external ? engine.device : `Ready, ${kilo(engine.ctx)} context`}</small></span
-          >
-        </button>`}
-  </div>`;
+function Thread({ t }) {
+  const { page, snap } = S;
+  return html`<button
+    type="button"
+    class="row-item"
+    aria-current=${page.name === "chat" && page.id === t.id ? "page" : undefined}
+    onClick=${() => openChat(t.id)}
+  >
+    <span>${t.title}</span>
+    ${t.waiting ? html`<em>Needs you</em>` : snap.job?.thread === t.id && html`<${Mark} size=${11} live />`}
+  </button>`;
 }
 
 function Palette() {
@@ -298,14 +374,15 @@ function Palette() {
   const [at, setAt] = useState(0);
   const list = useRef();
   const q = query.trim().toLowerCase();
-  const model = (m) => set({ page: { ...S.page, name: "model", model: m.id }, palette: false });
   const actions = [
     ["square-pen", "New chat", newChat],
+    ["folder-plus", "Open a folder", () => newIn()],
+    ["plus", "Add a model", () => set({ page: { ...S.page, name: "add" } })],
     ["boxes", "Models", () => nav("models")],
     ["server", "Server", () => nav("server")],
-    ["gauge", "Benchmarks", () => nav("benchmarks")],
+    ["gauge", "Benchmarks", () => nav("settings", "benchmarks")],
     ["settings", "Settings", () => nav("settings")],
-    ...S.snap.models.map((m) => ["sliders-horizontal", `Set up ${m.title}`, () => model(m)]),
+    ...S.snap.models.map((m) => ["sliders-horizontal", m.title, () => openModel(m.id)]),
   ];
   const { api } = S.snap;
   actions.push([
@@ -379,6 +456,9 @@ addEventListener("keydown", (e) => {
       n: newChat,
       ",": () => nav("settings"),
       b: () => call("set_flag", { name: "folded", on: !S.snap.prefs.folded }),
+      1: () => nav("chat"),
+      2: () => nav("models"),
+      3: () => nav("server"),
     }[key];
     if (run) {
       e.preventDefault();
@@ -408,7 +488,7 @@ listen("tauri://drag-drop", ({ paths }) => {
   const path = paths?.[0];
   if (!path) return;
   if (path.toLowerCase().endsWith(".gguf") || !inChat()) {
-    nav("models");
+    set({ page: { ...S.page, name: "add" } });
     call("add", { source: path });
   } else call("attach_project", { id: S.view.id, path });
 });

@@ -13,7 +13,7 @@ import unittest
 
 from serve import serve
 from template import render
-from placement import (MIB, SIZES, balance_host, file_allowance, pinned_limit,
+from placement import (MIB, SIZES, balance_host, compact_bank, file_allowance, release_file_cache, pinned_limit,
                        placement, pressure_sampler, short_cache_limit, yield_to_desktop)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "budget45"))
@@ -23,6 +23,49 @@ from continuation import Continuation
 
 
 class PressureTests(unittest.TestCase):
+    def test_four_gib_verifier_reserves_scratch_and_spill(self):
+        ranks=[[1/(i+1) for i in range(256)] for _ in range(40)]
+        for prior in (None,ranks):
+            for mib in (512,1536,2816):
+                p=placement([126]*40,8192,4800*MIB,1360*MIB,6144*MIB,4096,4096,mib*MIB,prior)
+                self.assertLessEqual(p["device"],1248*MIB)
+                self.assertGreater(p["device"],1246*MIB)
+                self.assertLessEqual(p["host"],mib*MIB)
+                self.assertEqual(p["host"],p["overflow"]+sum(r*s*4096 for r,s in zip(p["ram"],SIZES)))
+                for g,r,s in zip(p["slots"],p["ram"],SIZES):
+                    self.assertTrue(8<=g<=g+r<=256)
+                    self.assertLessEqual((256-g-r)*s*4096,p["overflow"])
+        for ctx,free in ((131072,10240),(8192,4095)):
+            with self.assertRaises(ValueError):
+                placement([126]*40,ctx,4800*MIB,1360*MIB,6144*MIB,free,4096)
+        for bad in (ranks[:-1],[[float("nan")]*256]*40):
+            with self.assertRaises(ValueError):
+                placement([126]*40,8192,4800*MIB,1360*MIB,6144*MIB,4096,4096,prior=bad)
+
+    def test_pressure_sheds_only_recent_swap_and_detects_stalls(self):
+        counts=iter([0,16*MIB,21*MIB,21*MIB,21*MIB])
+        ticks=iter([0.,20.,21.,22.,23.])
+        stalls=iter([0.,0.,.26,.0])
+        rooms=iter([15,15,15,15,10])
+        released=[]
+        check=pressure_sampler(lambda:next(counts),lambda:next(stalls),lambda:next(rooms)<<30,
+                               released.append,lambda:next(ticks))
+        check()
+        self.assertFalse(released)
+        check(); check(); check()
+        self.assertEqual(released,["swap_out","memory_stall","low_available"])
+        self.assertEqual(short_cache_limit(3072*MIB,low_swap=True),1024*MIB)
+
+    def test_compaction_preserves_resident_and_concurrent_layers(self):
+        gpu=[136,100,90,76]*10
+        ram=[120,32,25,0]*10
+        host,spill=compact_bank(dict(slots=gpu,ram=ram))
+        keep=[120,32,8,0]*10
+        self.assertEqual(spill,180*262*4096)
+        self.assertEqual(host-spill,sum(s*n*4096 for s,n in zip(SIZES,keep)))
+        with self.assertRaises(ValueError):
+            compact_bank(dict(slots=gpu,ram=ram[:-1]))
+
     def test_spare_ram_replaces_gpu_slots_without_losing_residency(self):
         ranks=[[1/(i+1) for i in range(256)] for _ in range(40)]
         for ctx in (8192,131072):
@@ -185,6 +228,19 @@ class PlacementTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             balance_host(plan,[[float('nan')]*256]*40)
 
+    def test_file_cache_release_is_bounded_and_never_swaps(self):
+        with tempfile.TemporaryDirectory() as folder:
+            group=Path(folder)
+            sizes=iter([1000*MIB,1500*MIB,2000*MIB])
+            self.assertEqual(release_file_cache(1900*MIB,lambda: next(sizes),group),1000*MIB)
+            self.assertEqual((group/"memory.reclaim").read_text(),f"{400*MIB} swappiness=0")
+            # No progress, or a kernel without the option, must end quietly.
+            self.assertEqual(release_file_cache(1900*MIB,lambda: 1000*MIB,group),0)
+            self.assertEqual(release_file_cache(1900*MIB,lambda: 1000*MIB,group/"missing"),0)
+            (group/"memory.reclaim").unlink()
+            self.assertEqual(release_file_cache(900*MIB,lambda: 1000*MIB,group),0)
+            self.assertFalse((group/"memory.reclaim").exists())
+
     def test_pin_limit_uses_free_pages_before_reclaim(self):
         # Desktop pressure stop and successful automatic run respectively.
         self.assertLess(pinned_limit(6062538752,1360*MIB),4086669312)
@@ -209,7 +265,7 @@ class PlacementTests(unittest.TestCase):
         mem={"MemFree":1800*MIB,"Inactive(file)":9000*MIB,"Mapped":1600*MIB,
              "Dirty":300*MIB,"Writeback":100*MIB}
         self.assertEqual(file_allowance(mem,8192,0),1400*MIB)
-        self.assertEqual(file_allowance(mem,6144,0),0)
+        self.assertEqual(file_allowance(mem,6144,0),1400*MIB)
         self.assertEqual(file_allowance(mem,8192,.11),0)
         self.assertEqual(file_allowance(dict(mem,MemFree=900*MIB),8192,0),0)
         mem["Inactive(file)"]=10*MIB
@@ -289,6 +345,8 @@ class StreamTests(unittest.TestCase):
 
     def test_lease_and_utf8(self):
         calls = []
+        idle = threading.Event()
+        maintained = []
 
         def complete(text, limit, emit):
             calls.append((text, limit))
@@ -297,6 +355,11 @@ class StreamTests(unittest.TestCase):
             return dict(input_tokens=5, tokens=[1, 2, 3], text="Aπ", stop="eos",
                         decode_s=.02, tok_s=50)
 
+        def maintain():
+            maintained.append(threading.get_ident())
+            idle.set()
+
+        complete.maintain = maintain
         with tempfile.TemporaryDirectory() as tmp:
             lease = Path(tmp) / "lease"
             lease.write_text("a"*64)
@@ -338,6 +401,8 @@ class StreamTests(unittest.TestCase):
                 self.assertEqual(items[-1]["usage"]["total_tokens"], 8)
                 self.assertEqual(items[-1]["choices"][0]["finish_reason"], "stop")
                 self.assertEqual(calls, [("test", 12)])
+                self.assertTrue(idle.wait(timeout=3))
+                self.assertEqual(set(maintained), {server.ident})
                 self.assertEqual(request(max_tokens=4096)[0], 200)
                 self.assertEqual(calls[-1], ("test", 4096))
             finally:
