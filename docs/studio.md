@@ -1,6 +1,6 @@
 # Install and build Mosaic Studio
 
-Use the [release archive for your platform](https://github.com/fazin-ahamed/Mosaic/releases/tag/v0.1.2) for a first run. The source archive contains the Studio project, inference overlays and guard. It leaves out generated libraries, weights, personal settings and research captures.
+Use the [release archive for your platform](https://github.com/fazin-ahamed/Mosaic/releases/tag/v0.2.0) for a first run. The source archive contains the Studio project, inference overlays and guard. It leaves out generated libraries, weights, personal settings and research captures.
 
 ## Check a download
 
@@ -8,15 +8,15 @@ Compare the hash with the entry in `SHA256SUMS` on the same release. The checksu
 
 | Platform | Run beside the downloaded archive |
 | --- | --- |
-| PowerShell | `Get-FileHash .\Mosaic-Studio-0.1.2-windows-x86_64-Setup.exe -Algorithm SHA256` |
-| macOS | `shasum -a 256 Mosaic-Studio-0.1.2-macos-arm64.dmg` |
-| Linux | `sha256sum Mosaic-Studio-0.1.2-linux-x86_64.AppImage` |
+| PowerShell | `Get-FileHash .\Mosaic-Studio-0.2.0-windows-x86_64-Setup.exe -Algorithm SHA256` |
+| macOS | `shasum -a 256 Mosaic-Studio-0.2.0-macos-arm64.dmg` |
+| Linux | `sha256sum Mosaic-Studio-0.2.0-linux-x86_64.AppImage` |
 
 ### Windows
 
-Run **Setup.exe** to install for your Windows account. Open **Mosaic Studio** from Start. To remove it, use **Settings → Apps → Installed apps**. For a portable copy, extract the entire ZIP and keep the full `runtime` tree beside **Mosaic Studio.exe**. Install the GPU vendor's driver and Microsoft Visual C++ x64 runtime. SmartScreen can warn about unsigned software.
+Run **Setup.exe** to install for your Windows account. Open **Mosaic Studio** from Start. To remove it, use **Settings → Apps → Installed apps**. For a portable copy, extract the entire ZIP and keep the full `runtime` tree beside **Mosaic Studio.exe**. Install the GPU vendor's driver and Microsoft Visual C++ x64 runtime. SmartScreen can warn about unsigned software. From 0.2.0, the interface needs the Microsoft Edge WebView2 Runtime, which Windows 11 and current Windows 10 include. Setup installs it when it is missing. The portable copy tells you where to get it.
 
-Open **Preferences → GPU backend**. **Auto** asks the bundled CUDA worker to enumerate devices once per launch. If it reports no CUDA device or the probe fails, Studio selects Vulkan. To switch manually, click **Unload** in the title bar, select **CUDA** or **Vulkan**, then reopen the model. Studio saves this choice. An explicit selection stays in effect even if the model fails to fit. A GPU session must report both layer offload and a nonempty device buffer.
+Open **Settings → GPU backend**. **Auto** asks the bundled CUDA worker to enumerate devices once per launch. If it reports no CUDA device or the probe fails, Studio selects Vulkan. To switch manually, choose **Unload** in **Models**, select **CUDA** or **Vulkan**, then reopen the model. Studio saves this choice. An explicit selection stays in effect even if the model fails to fit. A GPU session must report both layer offload and a nonempty device buffer.
 
 The Windows package includes separate Vulkan and CUDA workers. The CUDA 12.9 build targets Pascal (sm_61, including the GTX 1060) and Ampere (sm_86) and includes PTX. NVIDIA documents [Pascal compute capability](https://developer.nvidia.com/cuda/gpus/legacy), [Vulkan support](https://developer.nvidia.com/vulkan-driver) and the [CUDA 13 compiler change](https://developer.nvidia.com/blog/navigating-gpu-architecture-support-a-guide-for-nvidia-cuda-developers/). Start with a small model on 3–6 GiB cards. Hardware support alone cannot tell you whether a specific model fits.
 
@@ -32,12 +32,12 @@ Pick one format. Both system packages add **Mosaic Studio** to the application m
 
 | Format | Install or start |
 | --- | --- |
-| RPM | `sudo dnf install ./Mosaic-Studio-0.1.2-linux-x86_64.rpm` |
-| DEB | `sudo apt install ./Mosaic-Studio-0.1.2-linux-x86_64.deb` |
-| AppImage | `chmod +x Mosaic-Studio-0.1.2-linux-x86_64.AppImage && ./Mosaic-Studio-0.1.2-linux-x86_64.AppImage` |
+| RPM | `sudo dnf install ./Mosaic-Studio-0.2.0-linux-x86_64.rpm` |
+| DEB | `sudo apt install ./Mosaic-Studio-0.2.0-linux-x86_64.deb` |
+| AppImage | `chmod +x Mosaic-Studio-0.2.0-linux-x86_64.AppImage && ./Mosaic-Studio-0.2.0-linux-x86_64.AppImage` |
 | Archive | Extract the folder and run `./studio/Mosaic` inside it. |
 
-All four formats use Vulkan for the interface and CUDA for the supplied inference worker. They target NVIDIA compute capability 8.6 and need working `nvidia-smi`, CUDA 13 runtime and cuBLAS on the system library path, glibc 2.43 or later, Python 3.11+, systemd user scopes and cgroup v2. The AppImage also needs FUSE for mounting. On systems without FUSE, use `--appimage-extract-and-run`. Use a graphical desktop with XKB, fontconfig, Wayland or X11 and Vulkan libraries.
+All four formats use CUDA for the supplied inference worker. From 0.2.0, the interface uses the system's WebKitGTK 4.1 and GTK 3 libraries, including in the AppImage. Packages target NVIDIA compute capability 8.6 and need working `nvidia-smi`, CUDA 13 runtime and cuBLAS on the system library path, glibc 2.43 or later, Python 3.11+, systemd user scopes and cgroup v2. The AppImage also needs FUSE for mounting. On systems without FUSE, use `--appimage-extract-and-run`. Use a graphical desktop with Wayland or X11.
 
 The Linux guard reserves 10 GiB of host memory for other applications. Even a small CPU session requires at least 12 GiB of available RAM and 7.5 GiB of free NVIDIA memory for admission. Unified needs more headroom. A refused launch leaves the model files alone. See the device view, unload other models and check the worker log under `MOSAIC_HOME/runs`. Never run the worker outside its supervisor to bypass admission.
 
@@ -51,13 +51,13 @@ The Linux development checkout can also select the local sm_86 CUDA verifier at 
 
 ## Check for updates
 
-In builds with the version badge, click it or choose **Preferences → Check now**. Studio checks the public GitHub release feed daily when idle. You can turn off **Check automatically**. **Remind me later** postpones the prompt for 24 hours, even across restarts.
+Choose **Settings → Updates → Check now**. Studio checks the public GitHub release feed daily when idle. You can turn off **Check for updates**. **Remind me tomorrow** postpones the prompt for 24 hours, even across restarts.
 
-**Update now** downloads the installer for your platform. Studio checks its size and SHA-256 against the published release. Use **Open installer** for Windows, macOS, DEB or RPM. A writable AppImage can replace itself after you choose **Install update**. Reopen Studio to use the new version. A Linux source checkout or extracted archive offers a separate AppImage and preserves your current installation.
+**Download** gets the installer for your platform. Studio checks its size and SHA-256 against the published release. **Install** opens the installer on Windows, macOS, DEB or RPM systems. A writable AppImage replaces itself. Reopen Studio to use the new version. A Linux source checkout or extracted archive offers a separate AppImage and preserves your current installation.
 
 ## Model setup
 
-For a short setup test, use **Add model → Qwen2.5 0.5B Instruct**. The pinned Q4_K_M file is 491,400,032 bytes. Studio validates SHA-256 before publishing a download. Choosing the same revision and file lets it resume a partial transfer.
+For a short setup test, use **Models → Add a model → Qwen2.5 0.5B**. The pinned Q4_K_M file is 491,400,032 bytes. Studio validates SHA-256 before publishing a download. Choosing the same revision and file lets it resume a partial transfer.
 
 For the Mosaic Qwen4 pair, keep the following files in one folder and choose the folder or either part. Studio verifies the complete pair on import.
 
@@ -70,33 +70,57 @@ Choose **Balanced** and start with 8K. Larger windows increase memory demand. Op
 
 ### DFlash2 chat
 
-Open the verified pair and select **Optimize for → DFlash2 → Open chat**. Studio checks the included draft's SHA-256 and verifies its initialization in the local worker. If the check fails, reinstall the complete package or choose Balanced. No separate server or draft download is needed in a binary install.
+Open the verified pair and select **Priority → DFlash2 → Load model**. Studio checks the included draft's SHA-256 and verifies its initialization in the local worker. If the check fails, reinstall the complete package or choose Balanced. No separate server or draft download is needed in a binary install.
 
 DFlash2 supports the 8K, 16K, 32K, 64K and 128K setup choices. It uses greedy chat, keeps prompt caching off and can answer differently from Balanced. The bundled draft uses intermediate features of Qwen4 35B A3B. Other GGUF models use their own metadata, tokenizer and standard worker. Changing tool permissions keeps the current model and context window loaded.
 
 On a Linux sm_86 development machine with the original Unified files and the local CUDA research runtime, 8K and 128K can use the cached verifier. **Adaptive expert cache** sizes the cache at launch within the configured RAM and GPU budgets. **Resident experts** requires more free memory. This verifier checks greedy tokens against its own target. Its output can differ from the packaged Balanced profile. Use `--dflash --bundled` to test the portable draft explicitly.
 
+### Local server
+
+This is part of 0.2.0. Open **Server → Start server** to let other apps use your models. The base URL is `http://localhost:8642/v1`. Chats in Studio and requests from other apps share one loaded model.
+
+```sh
+curl http://localhost:8642/v1/models
+curl http://localhost:8642/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model": "MODEL_NAME", "messages": [{"role": "user", "content": "Hello"}]}'
+```
+
+| Path | Format |
+| --- | --- |
+| `/v1/models` | OpenAI model list |
+| `/v1/chat/completions`, `/v1/completions`, `/v1/responses` | OpenAI, with streaming |
+| `/v1/messages`, `/v1/messages/count_tokens` | Anthropic |
+
+- **Load models on request** loads the model a request names, or the last one you used.
+- **Require the API key** rejects requests without the key shown on the page.
+- **Let other devices connect** listens on your network and always requires the key. Traffic is plain HTTP, so use it only on a network you trust.
+- **Let websites connect** allows pages from other origins. Local pages and desktop apps work without it.
+
+DFlash2 always uses greedy decoding, including for requests that ask for another temperature. The request list keeps the path, status and token counts. It does not store prompts or replies.
+
 ### Chat and tool permissions
 
 Use the permissions control beside the model in the composer. Switching permissions or sending a tool request keeps the active worker and its decoding profile. Studio tells the model the host operating system and CPU architecture. Existing Chat and Agent histories appear together. Changing permissions preserves the conversation. Add a project by dropping a folder into the chat or using **Choose project**. Start a new chat for another folder.
 
-- **Chat only** disables new tool calls. **Ask first** prompts before a file operation or a supported test.
+- **Chat** disables new tool calls. **Ask first** prompts before a file operation or a supported test.
 - **Read only** permits listing and reading files and using the calculator.
 - **Full access** allows all supported project tools automatically. This includes file replacement and, on Linux, sandboxed Python test discovery. Keep sensitive files out of the chosen folder. The model has no arbitrary shell tool.
-- **Custom rules** lets you choose Off, Ask or Allow for each available tool. The tool list follows the host platform. File edits retain a before-image for undo and check for intervening changes.
+- **Choose per tool** lets you choose Off, Ask or Allow for each available tool. The tool list follows the host platform. File edits retain a before-image for undo and check for intervening changes.
 
 If a text reply reaches its limit, the partial text stays in the thread. Type **Continue** for more. An incomplete tool request gets one shorter retry. Studio only runs complete, validated calls.
 
 ### Memory and unloading
 
-Click **Unload** in the title bar to release a local worker. With an external server, **Disconnect** leaves that server running. Finish or stop a pending response first. Chat history and original model files stay in place.
+Choose **Unload** in **Models** to release a local worker. With an external server, **Disconnect** leaves that server running. Finish or stop a pending response first. Chat history and original model files stay in place.
 
-**Worker RAM limit** applies on the next local load and persists across launches. **Auto** follows available memory. Use **−** and **+** to set a limit in whole GiB. The meters show estimated use divided by the working budget. The line below reports installed and currently available RAM. When replacing a loaded model, Studio plans against its pre-load snapshot and checks resources again after unloading.
+**RAM limit** applies on the next local load and persists across launches. **Auto** follows available memory. Drag the slider to set a limit in whole GiB. The meters show estimated use divided by the working budget. The line below reports installed and currently available RAM. When replacing a loaded model, Studio plans against its pre-load snapshot and checks resources again after unloading.
 
 - Linux caps the worker at the smaller of the requested limit and available RAM minus 10 GiB. Auto requests 10 GiB. At 80% of the cap Linux starts reclaiming pages. A 4 GiB cap therefore gives a 3.2 GiB working budget if enough RAM is available. The cap includes file cache and excludes the Studio interface. **Low RAM** maps expert weights on demand and uses the 6 GiB GPU profile. Expect more disk reads. The estimate for mapped weights is a startup minimum.
 - Windows and macOS reserve 2 GiB for the system. A manual limit stops the worker when its sampled resident memory exceeds the setting. The 250 ms sampling interval allows brief overshoots. Dedicated video memory is separate. The native worker chooses layer placement at launch.
 
-On Linux, Studio watches NVMe temperature readings during local use. At 64 °C composite or 82 °C on Sensor 1, it warns you and paces large file checks and mapped reads. Pauses increase as the drive gets hotter. The warning offers **Don't slow down again**. Turn pacing back on in **Preferences → Storage**. The emergency cutoff remains active at 70 °C composite or 85 °C on Sensor 1. The check covers all NVMe drives reporting those sensor labels. Windows and macOS lack this sensor integration. The Unified idle timeout is 15 minutes. System memory pressure can still release a model sooner.
+On Linux, Studio watches NVMe temperature readings during local use. At 64 °C composite or 82 °C on Sensor 1, it warns you and paces large file checks and mapped reads. Pauses increase as the drive gets hotter. Turn pacing on or off in **Settings → This computer → Pace SSD reads**. The emergency cutoff remains active at 70 °C composite or 85 °C on Sensor 1. The check covers all NVMe drives reporting those sensor labels. Windows and macOS lack this sensor integration. The Unified idle timeout is 15 minutes. System memory pressure can still release a model sooner.
 
 ## Build the native app
 
@@ -117,13 +141,15 @@ python3 studio/native.py --build-only
 ./studio/Mosaic.command
 ```
 
-**Linux** needs GPUI's Linux build dependencies. The [workflow](../.github/workflows/native.yml) records the packages used in CI. To enable local inference in a source build, copy `studio/runtime/linux-sm86-dist` from the extracted Linux release into the same location in the project. Studio checks each file against its embedded manifest.
+**Linux** needs the WebKitGTK 4.1 and GTK 3 development packages. The [workflow](../.github/workflows/native.yml) records the packages used in CI. To enable local inference in a source build, copy `studio/runtime/linux-sm86-dist` from the extracted Linux release into the same location in the project. Studio checks each file against its embedded manifest.
 
 ```sh
 cargo test --release --locked --manifest-path studio/Cargo.toml
 cargo build --release --locked --manifest-path studio/Cargo.toml
 ./studio/Mosaic
 ```
+
+The interface lives in `studio/ui` as plain JavaScript modules and is embedded in the executable, so there is no separate web build. `python3 studio/window_check.py studio/target/release/mosaic-studio screenshots` opens the built app with a temporary library, calls its server and saves screenshots.
 
 Use `--inspect path/to/model.gguf` to read metadata and verify a file. Use `--smoke path/to/model.gguf --gpu` for an actual short arithmetic generation. A successful smoke run displays the answer 9 and releases the worker. Mac and Windows source users can pass those arguments through their launcher.
 
@@ -147,7 +173,7 @@ The earlier 0.1.0 Linux archive also ran Qwen4 Unified on the RTX 3060. That run
 
 Run [Studio installer](../.github/workflows/installers.yml) with the successful Native Studio run ID and the desired OS. Windows also takes the Native Windows CUDA run ID. The workflow verifies each artifact digest before packaging. The [Mac job](https://github.com/fazin-ahamed/Mosaic/actions/runs/53202760392) mounts the disk image, validates the bundle and runs the Metal worker from the mounted volume. The [Windows job](https://github.com/fazin-ahamed/Mosaic/actions/runs/53202763625) installs the app, checks the Start menu shortcut, starts both workers with `--version` and uninstalls the app.
 
-On Linux, place the native Studio ZIP in `inputs/studio-ubuntu-24.04.zip` and the nine files matching [the runtime manifest](../studio/msc-dist.sha256) in `inputs/linux-runtime`. Use a fresh output directory. The packaging script needs desktop-file-utils, rpmbuild, dpkg-deb, mksquashfs and the [x86-64 AppImage type 2 runtime](https://github.com/AppImage/type2-runtime/commit/fedfad51acc2860b2916a1eef32ba4a500ff31ef) built at `fedfad5`. It checks the runtime digest before use.
+The Linux option reuses the published 0.1.2 CUDA worker after checking its hashes, then builds all four formats and opens the app from the extracted AppImage. To package by hand on Linux, place the native Studio ZIP in `inputs/studio-ubuntu-24.04.zip` and the nine files matching [the runtime manifest](../studio/msc-dist.sha256) in `inputs/linux-runtime`. Use a fresh output directory. The packaging script needs desktop-file-utils, rpmbuild, dpkg-deb, mksquashfs and the [x86-64 AppImage type 2 runtime](https://github.com/AppImage/type2-runtime/commit/fedfad51acc2860b2916a1eef32ba4a500ff31ef) built at `fedfad5`. It checks the runtime digest before use.
 
 ```sh
 python3 scripts/package_studio.py linux inputs dist --llama /path/to/matching/llama.cpp

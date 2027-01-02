@@ -1,100 +1,43 @@
 use super::*;
+use crate::update::Phase;
+use std::sync::Weak;
 
-impl Studio {
-    pub(super) fn schedule_updates(&mut self, cx: &mut Context<Self>) {
+impl Core {
+    pub(super) fn schedule_updates(self: &Arc<Self>) {
         // Keep update I/O off the inference queue. A long-running instance
         // should also honor the reminder without requiring a restart.
-        cx.spawn(async move |weak, cx| {
-            gpui::Timer::after(Duration::from_secs(3)).await;
-            loop {
-                if weak
-                    .update(cx, |s, cx| {
-                        if !s.busy()
-                            && !s.updates.busy()
-                            && !s.updates.visible
-                            && s.book.updates.due(update::now())
-                        {
-                            s.check_update(false, cx);
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
+        let weak: Weak<Self> = Arc::downgrade(self);
+        self.rt.spawn(async move {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            while let Some(core) = weak.upgrade() {
+                let due = {
+                    let s = core.lock();
+                    !s.busy() && !s.updates.busy() && s.book.updates.due(update::now())
+                };
+                if due {
+                    core.check_update(false);
                 }
-                gpui::Timer::after(Duration::from_secs(60)).await;
+                drop(core);
+                tokio::time::sleep(Duration::from_secs(60)).await;
             }
-        })
-        .detach();
-    }
-    pub(super) fn open_updates(&mut self, cx: &mut Context<Self>) {
-        if matches!(
-            self.updates.phase,
-            Phase::Idle | Phase::Current | Phase::Failed(_)
-        ) {
-            self.check_update(true, cx)
-        } else {
-            self.updates.show()
-        }
-    }
-
-    pub(super) fn install_update(&mut self, cx: &mut Context<Self>) {
-        if self.busy() {
-            self.notice = "Finish your current task before installing.".into();
-            self.updates.visible = false;
-            return;
-        }
-        let (Phase::Ready(path), Some(release)) =
-            (&self.updates.phase, self.updates.release.clone())
-        else {
-            return;
-        };
-        let path = path.clone();
-        let target = update::running_image().filter(|_| release.name.ends_with(".AppImage"));
-        if target.is_none() && release.name.ends_with(".AppImage") {
-            cx.reveal_path(&path);
-            return;
-        }
-        self.updates.phase = Phase::Installing;
-        let task = self.rt.spawn_blocking(move || -> Result<_> {
-            update::prepare(&path, &release, target.as_deref())?;
-            Ok((path, target.is_some()))
         });
-        cx.spawn(async move |weak, cx| {
-            let result = task.await.context("Install stopped.").and_then(|r| r);
-            let _ = weak.update(cx, |s, cx| {
-                match result {
-                    Ok((_, true)) => s.updates.phase = Phase::Installed,
-                    Ok((path, false)) => {
-                        s.updates.phase = Phase::Ready(path.clone());
-                        if !s.busy() {
-                            cx.open_with_system(&path);
-                            s.updates.visible = false;
-                        }
-                    }
-                    Err(err) => {
-                        s.updates.phase =
-                            Phase::Failed(format!("Could not install the update. {err}"))
-                    }
-                }
-                cx.notify()
-            });
-        })
-        .detach();
     }
-
-    pub(super) fn check_update(&mut self, manual: bool, cx: &mut Context<Self>) {
-        if manual {
-            self.updates.show();
-        }
-        if self.updates.busy() {
+    pub(super) fn check_update(self: &Arc<Self>, manual: bool) {
+        let start = self.update(|s, _| {
+            if s.updates.busy() {
+                return false;
+            }
+            s.updates.phase = Phase::Checking;
+            s.updates.release = None;
+            true
+        });
+        if !start {
             return;
         }
-        self.updates.phase = Phase::Checking;
-        self.updates.release = None;
-        let task = self.rt.spawn(update::check());
-        cx.spawn(async move |weak, cx| {
-            let result = task.await.context("Update check stopped.").and_then(|r| r);
-            let _ = weak.update(cx, |s, cx| {
+        let core = self.clone();
+        self.rt.spawn(async move {
+            let result = update::check().await;
+            core.update(|s, core| {
                 let now = update::now();
                 s.book.updates.reminder = 0;
                 s.book.updates.checked = now;
@@ -102,71 +45,95 @@ impl Studio {
                     Ok(Some(release)) => {
                         s.updates.release = Some(release);
                         s.updates.phase = Phase::Available;
-                        if !manual && !s.book.updates.disabled && !s.busy() {
-                            s.updates.show();
-                        }
                     }
                     Ok(None) => s.updates.phase = Phase::Current,
                     Err(_) => {
-                        // No startup error dialog when working offline.
+                        // Stay quiet at startup when working offline.
                         s.book.updates.checked = now.saturating_sub(update::DAY - 3600);
-                        s.updates.phase = Phase::Failed(
-                            "Couldn’t check GitHub. Check your connection and try again.".into(),
-                        );
+                        s.updates.phase = if manual {
+                            Phase::Failed(
+                                "Couldn't reach GitHub. Check your connection and try again."
+                                    .into(),
+                            )
+                        } else {
+                            Phase::Idle
+                        };
                     }
                 }
-                s.save();
-                cx.notify();
+                s.save(core);
             });
-        })
-        .detach();
+        });
     }
-
-    pub(super) fn remind_later(&mut self) {
-        self.book.updates.reminder = update::now() + update::DAY;
-        self.updates.visible = false;
-        self.updates.phase = Phase::Idle;
-        self.updates.release = None;
-        self.save();
-    }
-
-    pub(super) fn download_update(&mut self, cx: &mut Context<Self>) {
-        if self.updates.busy() {
-            return;
-        }
-        let Some(release) = self.updates.release.clone() else {
+    pub(super) fn download_update(self: &Arc<Self>) {
+        let started = self.update(|s, _| {
+            if s.updates.busy() {
+                return None;
+            }
+            let release = s.updates.release.clone()?;
+            s.updates.phase = Phase::Downloading(0);
+            Some((s.home.clone(), release))
+        });
+        let Some((home, release)) = started else {
             return;
         };
         let (tx, rx) = async_channel::bounded(101);
-        let task = self
-            .rt
-            .spawn(update::download(self.home.clone(), release, tx));
-        self.updates.phase = Phase::Downloading(0);
-        cx.spawn(async move |weak, cx| {
+        let task = self.rt.spawn(update::download(home, release, tx));
+        let core = self.clone();
+        self.rt.spawn(async move {
             while let Ok(pct) = rx.recv().await {
-                if weak
-                    .update(cx, |s, cx| {
-                        s.updates.phase = Phase::Downloading(pct);
-                        cx.notify()
-                    })
-                    .is_err()
-                {
-                    task.abort();
-                    return;
-                }
+                core.update(|s, _| s.updates.phase = Phase::Downloading(pct));
             }
             let result = task.await.context("Download stopped.").and_then(|r| r);
-            let _ = weak.update(cx, |s, cx| {
+            core.update(|s, _| {
                 s.updates.phase = match result {
                     Ok(path) => Phase::Ready(path),
                     Err(e) => Phase::Failed(format!("Download failed. {e}")),
-                };
-                if !s.busy() {
-                    s.updates.show();
                 }
-                cx.notify();
             });
+        });
+    }
+    /// Verify the installer again, then either replace this AppImage or hand
+    /// the file to the system. Returns the path to open.
+    pub(super) async fn install_update(self: &Arc<Self>) -> Result<Option<PathBuf>> {
+        let (path, release) = {
+            let mut s = self.lock();
+            s.free("installing the update")?;
+            let (Phase::Ready(path), Some(release)) = (&s.updates.phase, &s.updates.release) else {
+                bail!("Download the update first.")
+            };
+            let ready = (path.clone(), release.clone());
+            s.updates.phase = Phase::Installing;
+            ready
+        };
+        self.update(|_, _| ());
+        let image = release.name.ends_with(".AppImage");
+        let target = update::running_image().filter(|_| image);
+        let replaced = target.is_some();
+        let file = path.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            update::prepare(&file, &release, target.as_deref())
         })
-        .detach();
+        .await
+        .context("Install stopped.")
+        .and_then(|r| r);
+        self.update(|s, _| {
+            s.updates.phase = match &result {
+                Ok(()) if replaced => Phase::Installed,
+                Ok(()) => Phase::Ready(path.clone()),
+                Err(e) => Phase::Failed(format!("Could not install the update. {e}")),
+            }
+        });
+        result.map(|()| (!replaced).then_some(path))
+    }
+}
+
+impl Studio {
+    pub(super) fn remind_later(&mut self, core: &App) {
+        if self.updates.busy() {
+            return;
+        }
+        self.book.updates.reminder = update::now() + update::DAY;
+        self.updates = Updates::default();
+        self.save(core);
     }
 }

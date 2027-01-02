@@ -1,7 +1,8 @@
 //! Setup estimates only. Engine::check and the supervisor still own admission.
 use crate::model::{Device, GIB, Model};
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Goal {
     #[default]
     Balanced,
@@ -19,9 +20,6 @@ pub struct Bank {
 impl Bank {
     pub fn need(self) -> u64 {
         self.base.saturating_add(self.context)
-    }
-    pub fn share(self) -> f32 {
-        self.need() as f32 / self.budget.max(1) as f32
     }
     pub fn over(self) -> bool {
         self.need() > self.budget

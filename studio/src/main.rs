@@ -1,7 +1,6 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod app;
-mod assets;
 mod benchmark;
 mod book;
 mod engine;
@@ -26,7 +25,20 @@ fn studio_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-fn main() -> Result<()> {
+fn main() {
+    if let Err(error) = run() {
+        // Workers and command-line checks report to their caller. Only the
+        // desktop app needs a dialog.
+        if std::env::args().nth(1).is_some_and(|a| a.starts_with("--")) {
+            eprintln!("Error: {error:?}");
+        } else {
+            app::window::report(&error);
+        }
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<()> {
     let backend = native::override_backend()?.unwrap_or_default();
     let args = std::env::args().collect::<Vec<_>>();
     if args.get(1).map(String::as_str) == Some("--check-dflash") {
@@ -160,11 +172,17 @@ fn main() -> Result<()> {
         .truncate(false)
         .open(home.join("library.lock"))?;
     lock.try_lock().map_err(|e| {
-        anyhow::anyhow!("Cannot open the library for writing. Is Mosaic already running? {e}")
+        anyhow::anyhow!(
+            "Mosaic is already running, or its library can't be opened for writing. {e}"
+        )
     })?;
-    let book = book::Book::open(&home)?;
-    app::launch(rt.handle().clone(), home, book, args.get(1).map(Into::into));
-    Ok(())
+    let book = book::Book::open(&home).with_context(|| {
+        format!(
+            "Your library at {} could not be read",
+            home.join("library.json").display()
+        )
+    })?;
+    app::window::launch(rt.handle().clone(), home, book)
 }
 
 async fn smoke(

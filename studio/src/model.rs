@@ -40,6 +40,8 @@ pub struct Device {
     pub total: u64,
     pub free: u64,
     pub gpu: String,
+    // Name reported by the packaged worker. Never used for admission.
+    pub adapter: String,
     pub vram: u64,
     pub gpu_free: u64,
     pub driver: String,
@@ -90,6 +92,7 @@ impl Device {
             }
             dev.gpu = dev.backend.label().into();
             if dev.gpu != "CUDA" {
+                dev.adapter = crate::native::adapter(dev.backend);
                 return dev;
             }
         }
@@ -673,6 +676,22 @@ pub(crate) fn storage_at_limit(composite: u32, sensor: u32) -> bool {
     false
 }
 
+/// A lowercase identifier that is safe to show to other apps.
+pub fn slug(source: &str) -> String {
+    let mut id = String::new();
+    for c in source.chars() {
+        if c.is_ascii_alphanumeric() || c == '.' {
+            id.push(c.to_ascii_lowercase());
+        } else if !id.ends_with('-') {
+            id.push('-');
+        }
+    }
+    id.trim_matches('-').to_owned()
+}
+/// What the worker calls a model. Without it llama-server reports the full local path.
+pub fn alias(path: &Path) -> String {
+    slug(&path.file_stem().unwrap_or_default().to_string_lossy())
+}
 #[cfg(test)]
 mod tests {
     use super::*;

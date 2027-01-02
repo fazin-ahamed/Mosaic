@@ -95,17 +95,48 @@ fn lists_cuda(output: &str) -> bool {
 // Check the actual packaged DLLs and driver together, once, off the UI thread.
 pub fn cuda_available() -> bool {
     static DEVICE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *DEVICE.get_or_init(|| probe_cuda().unwrap_or(false))
+    *DEVICE.get_or_init(|| list_devices("CUDA").is_ok_and(|text| lists_cuda(&text)))
 }
 
-fn probe_cuda() -> std::io::Result<bool> {
+// Display only. Admission still relies on the backend's own budget rules.
+fn adapter_name(output: &str) -> Option<String> {
+    output.lines().find_map(|line| {
+        let (id, rest) = line.trim().split_once(": ")?;
+        let kind = id.trim_end_matches(|c: char| c.is_ascii_digit());
+        if kind == id || !matches!(kind, "Vulkan" | "MTL" | "ROCm" | "HIP") {
+            return None;
+        }
+        // The worker appends its memory report in a trailing parenthesis.
+        let name = rest.rsplit_once(" (").map_or(rest, |(name, _)| name).trim();
+        (!name.is_empty()).then(|| name.to_owned())
+    })
+}
+
+pub fn adapter(backend: WindowsBackend) -> String {
+    use std::{collections::HashMap, sync::Mutex};
+    static NAMES: Mutex<Option<HashMap<&str, String>>> = Mutex::new(None);
+    let label = backend.label();
+    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    names
+        .get_or_insert_default()
+        .entry(label)
+        .or_insert_with(|| {
+            list_devices(label)
+                .ok()
+                .and_then(|text| adapter_name(&text))
+                .unwrap_or_default()
+        })
+        .clone()
+}
+
+fn list_devices(backend: &str) -> std::io::Result<String> {
     use std::{
         io::{Read, Seek},
         process::{Command, Stdio},
         time::{Duration, Instant},
     };
     let mut output = tempfile::tempfile()?;
-    let mut cmd = Command::new(server("CUDA"));
+    let mut cmd = Command::new(server(backend));
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -121,17 +152,17 @@ fn probe_cuda() -> std::io::Result<bool> {
     loop {
         if let Some(status) = child.try_wait()? {
             if !status.success() {
-                return Ok(false);
+                return Ok(String::new());
             }
             output.rewind()?;
             let mut data = Vec::new();
             output.take(65536).read_to_end(&mut data)?;
-            return Ok(lists_cuda(&String::from_utf8_lossy(&data)));
+            return Ok(String::from_utf8_lossy(&data).into_owned());
         }
         if start.elapsed() >= Duration::from_secs(15) {
             let _ = child.kill();
             child.wait()?;
-            return Ok(false);
+            return Ok(String::new());
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -317,7 +348,7 @@ fn command(
     } else {
         ensure!(matches!(mode, "gpu" | "cpu"), "Invalid worker profile");
         cmd.args(["-ngl", if mode == "gpu" { "999" } else { "0" }]);
-        cmd.args(["-b", "256", "-ub", "64"]);
+        cmd.args(["-b", "256", "-ub", "64", "--alias", &crate::model::alias(path)]);
     }
     Ok(cmd)
 }
@@ -418,6 +449,16 @@ mod tests {
         assert_ne!(server("CUDA"), server("Vulkan"));
     }
     #[test]
+    fn names_the_graphics_adapter_without_its_memory_report() {
+        let text = "Available devices:\r\n  Vulkan0: AMD Radeon(TM) Graphics (8176 MiB, 7800 MiB free)\r\n";
+        assert_eq!(
+            adapter_name(text).as_deref(),
+            Some("AMD Radeon(TM) Graphics")
+        );
+        assert_eq!(adapter_name("Available devices:\n  (none)"), None);
+        assert_eq!(adapter_name("CPU: Host"), None);
+    }
+    #[test]
     fn evidence_requires_device_memory_and_layer_offload() {
         for (label, id) in [
             ("Metal", "MTL0_Mapped"),
@@ -467,6 +508,9 @@ mod tests {
                 .any(|(k, v)| k == "MOSAIC_KV" && v.unwrap() == "edges")
         );
         assert!(!args.contains(&"--spec-type"));
+        let plain = cmd("gpu").unwrap();
+        let args: Vec<_> = plain.get_args().collect();
+        assert!(args.windows(2).any(|a| a == ["--alias", "model-file"]));
         let draft = cmd(&format!("msc-{}", mosaic::BUNDLED)).unwrap();
         let args: Vec<_> = draft.get_args().collect();
         assert!(

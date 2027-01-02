@@ -11,44 +11,48 @@
   <a href="https://github.com/fazin-ahamed/Mosaic/blob/main/docs/performance.md">Performance and verification</a>
 </p>
 
-Mosaic Studio is a native desktop app built with Rust and GPUI. Pick a GGUF file or a complete set of shards. Studio reads the model metadata, estimates memory at your chosen context length and starts the inference worker for you.
+Mosaic Studio is a desktop app built with Rust and Tauri. Pick a GGUF file or a complete set of shards. Studio reads the model metadata, estimates memory at your chosen context length and starts the inference worker for you.
 
-## Download 0.1.2
+## Download 0.2.0
 
 Choose the download for your machine. Studio starts its own local worker. You don't need WSL, Docker or a separately managed server.
 
 | System | Download | Open |
 | --- | --- | --- |
-| Windows x64 · CUDA and Vulkan | [Setup.exe](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.1.2/Mosaic-Studio-0.1.2-windows-x86_64-Setup.exe) · [Portable ZIP](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.1.2/Mosaic-Studio-0.1.2-windows-x86_64.zip) | Open **Mosaic Studio** from Start. |
-| Apple silicon · Metal | [DMG](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.1.2/Mosaic-Studio-0.1.2-macos-arm64.dmg) · [Archive](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.1.2/Mosaic-Studio-0.1.2-macos-arm64.tar.gz) | Drag **Mosaic Studio** into Applications. |
-| Linux x86-64 · CUDA 13 | [AppImage](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.1.2/Mosaic-Studio-0.1.2-linux-x86_64.AppImage) · [RPM](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.1.2/Mosaic-Studio-0.1.2-linux-x86_64.rpm) · [DEB](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.1.2/Mosaic-Studio-0.1.2-linux-x86_64.deb) · [Archive](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.1.2/Mosaic-Studio-0.1.2-linux-x86_64.tar.gz) | Launch the AppImage or install a package and open **Mosaic Studio**. |
+| Windows x64 · CUDA and Vulkan | [Setup.exe](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.2.0/Mosaic-Studio-0.2.0-windows-x86_64-Setup.exe) · [Portable ZIP](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.2.0/Mosaic-Studio-0.2.0-windows-x86_64.zip) | Open **Mosaic Studio** from Start. |
+| Apple silicon · Metal | [DMG](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.2.0/Mosaic-Studio-0.2.0-macos-arm64.dmg) · [Archive](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.2.0/Mosaic-Studio-0.2.0-macos-arm64.tar.gz) | Drag **Mosaic Studio** into Applications. |
+| Linux x86-64 · CUDA 13 | [AppImage](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.2.0/Mosaic-Studio-0.2.0-linux-x86_64.AppImage) · [RPM](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.2.0/Mosaic-Studio-0.2.0-linux-x86_64.rpm) · [DEB](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.2.0/Mosaic-Studio-0.2.0-linux-x86_64.deb) · [Archive](https://github.com/fazin-ahamed/Mosaic/releases/download/v0.2.0/Mosaic-Studio-0.2.0-linux-x86_64.tar.gz) | Launch the AppImage or install a package and open **Mosaic Studio**. |
 
-**Windows** includes both workers. **Preferences → GPU backend → Auto** tries CUDA first and chooses Vulkan if the CUDA worker cannot list an NVIDIA device. You can also select either backend yourself. The CUDA 12.9 build includes the GTX 1060 target. Install your GPU driver and the Microsoft Visual C++ x64 runtime. A separate CUDA toolkit is unnecessary.
+**Windows** includes both workers. **Settings → GPU backend → Auto** tries CUDA first and chooses Vulkan if the CUDA worker cannot list an NVIDIA device. You can also select either backend yourself. The CUDA 12.9 build includes the GTX 1060 target. Install your GPU driver and the Microsoft Visual C++ x64 runtime. A separate CUDA toolkit is unnecessary.
 
-**Linux** targets NVIDIA **sm_86**, including the RTX 3060. All formats need glibc 2.43+, CUDA 13 libraries, Python 3.11+ and a systemd user session. Portable archives need the entire extracted folder. The packages have no publisher signature and the Mac app is not notarized. Check the [release files and checksums](https://github.com/fazin-ahamed/Mosaic/releases/tag/v0.1.2).
+**Linux** targets NVIDIA **sm_86**, including the RTX 3060. All formats need glibc 2.43+, CUDA 13 libraries, Python 3.11+ and a systemd user session. Portable archives need the entire extracted folder. The packages have no publisher signature and the Mac app is not notarized. Check the [release files and checksums](https://github.com/fazin-ahamed/Mosaic/releases/tag/v0.2.0).
 
 ## Your first conversation
 
-1. Open **Add model**. Choose a local GGUF or select **Qwen2.5 0.5B Instruct** for a small starter download. Supply the main model separately.
+1. Open **Models**. Choose a local GGUF or add **Qwen2.5 0.5B** for a small starter download. Supply the main model separately.
 2. Choose a context window. The memory map shows what the weights and conversation history will use. Start with **Balanced** for the verified Qwen4 Unified pair.
-3. Choose **Open chat**. For standard GGUFs, **Mosaicify & chat** first compares prompt caching against a reference run. **Use original** skips that test.
-4. Click **Unload** in the title bar to free the worker's memory and keep your chat. **Compare** shows saved measurements for standard GGUFs.
+3. Choose **Load model**, then start a chat. For standard GGUFs, **Load and check caching** first compares prompt caching against a reference run. **Load without caching** skips it.
+4. Choose **Unload** in **Models** to free the worker's memory and keep your chat. **Benchmarks** shows saved measurements for standard GGUFs.
 
-**Worker RAM limit** applies to the next local model you open. Choose **Auto** or use **−** and **+** to set a limit in GiB. The memory map compares the estimate with the worker budget. Installed and available system RAM appear separately. On Linux, **Low RAM** loads Unified experts on demand and can trade speed for memory.
+**RAM limit** applies to the next local model you open. Leave it on **Auto** or drag the slider to set a limit in GiB. The memory map compares the estimate with the worker budget. Installed and available system RAM appear separately. On Linux, **Low RAM** loads Unified experts on demand and can trade speed for memory.
 
 For **Qwen4-35B-A3B MSC Unified**, keep both original shards together. Select either shard and let Studio check both SHA-256 hashes. The files total 31.15 GiB on disk. Repacking or renaming another quantization will not make it compatible.
 
+## Use your model from other apps
+
+Version 0.2.0 adds a local server that speaks the OpenAI API. Open **Server**, choose **Start server** and point an app at `http://localhost:8642/v1`. Editors, scripts and chat apps that accept a custom base URL can use it. The page shows the model name and ready-made examples. [Server options](docs/studio.md#local-server) cover keys and access from other devices.
+
 ## Use tools in a chat
 
-Open **Chat only** beside the model name. Choose **Ask first**, **Read only**, **Full access** or **Custom rules** in the same conversation. Attach a project folder to enable file tools. Studio includes the host operating system and architecture in its instructions to the model.
+Open the permissions menu in the message box. Choose **Ask first**, **Read only**, **Full access** or **Choose per tool** in the same conversation. Attach a project folder to enable file tools. Studio includes the host operating system and architecture in its instructions to the model.
 
-**Full access** lets the model use supported tools in the selected project without approval, including overwriting small text files and running sandboxed Python tests on Linux. Choose a trusted project. You can inspect the steps and undo writes from the conversation. Switch back to **Chat only** to stop new tool calls.
+**Full access** lets the model use supported tools in the selected project without approval, including overwriting small text files and running sandboxed Python tests on Linux. Choose a trusted project. You can inspect the steps and undo writes from the conversation. Switch back to **Chat** to stop new tool calls.
 
 Studio stores conversations, drafts, tool output and undo data in a local plain-text library. Set `MOSAIC_HOME` to choose a different location. Downloading models contacts Hugging Face. Local inference uses a loopback worker with a temporary access key.
 
 ## What the performance numbers mean
 
-Open **My models → Qwen4 35B A3B → Optimize for → DFlash2**. The binary packages include a [240 MB draft model](https://huggingface.co/gufo-org/Qwen4-35B-A3B-DFlash2-GGUF/tree/66d7eb473e4a26ce6331e7cf78a2551b439e341a). It proposes up to three tokens at a time for Unified to verify. You can choose 8K, 16K, 32K, 64K or 128K if memory allows.
+Open **Models → Qwen4 35B A3B → Set up → Priority → DFlash2**. The binary packages include a [240 MB draft model](https://huggingface.co/gufo-org/Qwen4-35B-A3B-DFlash2-GGUF/tree/66d7eb473e4a26ce6331e7cf78a2551b439e341a). It proposes up to three tokens at a time for Unified to verify. You can choose 8K, 16K, 32K, 64K or 128K if memory allows.
 
 DFlash2 is experimental and uses greedy decoding. Output can differ from Balanced. Tools use the loaded worker. Other GGUFs use standard decoding because the draft depends on Qwen4's internal layers.
 
@@ -58,7 +62,7 @@ The [benchmark report](https://github.com/fazin-ahamed/Mosaic/blob/main/docs/per
 
 ## Inside the repository
 
-- [Studio](studio) contains the GPUI interface, model library, agent and worker supervision.
+- [Studio](studio) contains the Tauri interface, model library, local server, agent and worker supervision.
 - [Native backends](research/qwen4-35b-a3b/frontier/refresh/publish/runtime) apply the Mosaic overlays to a pinned llama.cpp source tree.
 - [Expert verification](research/qwen4-35b-a3b/spec) contains the CUDA research worker, placement logic and parity checks.
 - [Apple experiments](research/qwen4-35b-a3b/frontier/refresh/publish/mlx) contain the MLX, Metal and ANE experiments. They are separate from the packaged Metal worker.

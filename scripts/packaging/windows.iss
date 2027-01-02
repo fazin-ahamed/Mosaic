@@ -40,3 +40,34 @@ Name: "{autodesktop}\Mosaic Studio"; Filename: "{app}\Mosaic Studio.exe"; Workin
 
 [Run]
 Filename: "{app}\Mosaic Studio.exe"; Description: "Open Mosaic Studio"; Flags: nowait postinstall skipifsilent
+
+[Code]
+const
+  WebView2 = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
+function HasWebView2: Boolean;
+var
+  Version: String;
+begin
+  Result := (RegQueryStringValue(HKLM32, 'SOFTWARE\' + WebView2, 'pv', Version) or
+             RegQueryStringValue(HKCU, 'Software\' + WebView2, 'pv', Version)) and
+            (Version <> '') and (Version <> '0.0.0.0');
+end;
+
+{ Windows 11 and current Windows 10 include the WebView2 runtime. Fetch Microsoft's installer only when it is missing. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Result := '';
+  if HasWebView2 then
+    exit;
+  try
+    DownloadTemporaryFile('https://go.microsoft.com/fwlink/p/?LinkId=2124703', 'WebView2Setup.exe', '', nil);
+    Exec(ExpandConstant('{tmp}\WebView2Setup.exe'), '/silent /install', '', SW_SHOW, ewWaitUntilTerminated, Code);
+  except
+    Log(GetExceptionMessage);
+  end;
+  if not HasWebView2 then
+    Result := 'Mosaic Studio needs the Microsoft Edge WebView2 Runtime. Connect to the internet and try again, or install it from https://developer.microsoft.com/microsoft-edge/webview2.';
+end;
