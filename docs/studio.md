@@ -1,6 +1,6 @@
 # Install and build Mosaic Studio
 
-Use the [release archive for your platform](https://github.com/fazin-ahamed/Mosaic/releases/tag/v0.2.0) for a first run. The source archive contains the Studio project, inference overlays and guard. It leaves out generated libraries, weights, personal settings and research captures.
+Use the [release archive for your platform](https://github.com/fazin-ahamed/Mosaic/releases/tag/v0.3.0) for a first run. The source archive contains the Studio project, inference overlays and guard. It leaves out generated libraries, weights, personal settings and research captures.
 
 ## Check a download
 
@@ -8,15 +8,15 @@ Compare the hash with the entry in `SHA256SUMS` on the same release. The checksu
 
 | Platform | Run beside the downloaded archive |
 | --- | --- |
-| PowerShell | `Get-FileHash .\Mosaic-Studio-0.2.0-windows-x86_64-Setup.exe -Algorithm SHA256` |
-| macOS | `shasum -a 256 Mosaic-Studio-0.2.0-macos-arm64.dmg` |
-| Linux | `sha256sum Mosaic-Studio-0.2.0-linux-x86_64.AppImage` |
+| PowerShell | `Get-FileHash .\Mosaic-Studio-0.3.0-windows-x86_64-Setup.exe -Algorithm SHA256` |
+| macOS | `shasum -a 256 Mosaic-Studio-0.3.0-macos-arm64.dmg` |
+| Linux | `sha256sum Mosaic-Studio-0.3.0-linux-x86_64.AppImage` |
 
 ### Windows
 
 Run **Setup.exe** to install for your Windows account. Open **Mosaic Studio** from Start. To remove it, use **Settings → Apps → Installed apps**. For a portable copy, extract the entire ZIP and keep the full `runtime` tree beside **Mosaic Studio.exe**. Install the GPU vendor's driver and Microsoft Visual C++ x64 runtime. SmartScreen can warn about unsigned software. From 0.2.0, the interface needs the Microsoft Edge WebView2 Runtime, which Windows 11 and current Windows 10 include. Setup installs it when it is missing. The portable copy tells you where to get it.
 
-Open **Settings → GPU backend**. **Auto** asks the bundled CUDA worker to enumerate devices once per launch. If it reports no CUDA device or the probe fails, Studio selects Vulkan. To switch manually, choose **Unload** in **Models**, select **CUDA** or **Vulkan**, then reopen the model. Studio saves this choice. An explicit selection stays in effect even if the model fails to fit. A GPU session must report both layer offload and a nonempty device buffer.
+Open **Settings → This computer → GPU backend**. **Automatic** asks the bundled CUDA worker to enumerate devices once per launch. If it reports no CUDA device or the probe fails, Studio selects Vulkan. To switch manually, choose **Unload** in the model menu at the top right, select **CUDA** or **Vulkan**, then reopen the model. Studio saves this choice. An explicit selection stays in effect even if the model fails to fit. A GPU session must report both layer offload and a nonempty device buffer.
 
 The Windows package includes separate Vulkan and CUDA workers. The CUDA 12.9 build targets Pascal (sm_61, including the GTX 1060) and Ampere (sm_86) and includes PTX. NVIDIA documents [Pascal compute capability](https://developer.nvidia.com/cuda/gpus/legacy), [Vulkan support](https://developer.nvidia.com/vulkan-driver) and the [CUDA 13 compiler change](https://developer.nvidia.com/blog/navigating-gpu-architecture-support-a-guide-for-nvidia-cuda-developers/). Start with a small model on 3–6 GiB cards. Hardware support alone cannot tell you whether a specific model fits.
 
@@ -32,9 +32,9 @@ Pick one format. Both system packages add **Mosaic Studio** to the application m
 
 | Format | Install or start |
 | --- | --- |
-| RPM | `sudo dnf install ./Mosaic-Studio-0.2.0-linux-x86_64.rpm` |
-| DEB | `sudo apt install ./Mosaic-Studio-0.2.0-linux-x86_64.deb` |
-| AppImage | `chmod +x Mosaic-Studio-0.2.0-linux-x86_64.AppImage && ./Mosaic-Studio-0.2.0-linux-x86_64.AppImage` |
+| RPM | `sudo dnf install ./Mosaic-Studio-0.3.0-linux-x86_64.rpm` |
+| DEB | `sudo apt install ./Mosaic-Studio-0.3.0-linux-x86_64.deb` |
+| AppImage | `chmod +x Mosaic-Studio-0.3.0-linux-x86_64.AppImage && ./Mosaic-Studio-0.3.0-linux-x86_64.AppImage` |
 | Archive | Extract the folder and run `./studio/Mosaic` inside it. |
 
 All four formats use CUDA for the supplied inference worker. From 0.2.0, the interface uses the system's WebKitGTK 4.1 and GTK 3 libraries, including in the AppImage. Packages target NVIDIA compute capability 8.6 and need working `nvidia-smi`, CUDA 13 runtime and cuBLAS on the system library path, glibc 2.43 or later, Python 3.11+, systemd user scopes and cgroup v2. The AppImage also needs FUSE for mounting. On systems without FUSE, use `--appimage-extract-and-run`. Use a graphical desktop with Wayland or X11.
@@ -51,13 +51,13 @@ The Linux development checkout can also select the local sm_86 CUDA verifier at 
 
 ## Check for updates
 
-Choose **Settings → Updates → Check now**. Studio checks the public GitHub release feed daily when idle. You can turn off **Check for updates**. **Remind me tomorrow** postpones the prompt for 24 hours, even across restarts.
+Choose **Settings → Updates → Check now**. Studio checks the public GitHub release feed daily when idle. You can turn off **Check daily**. **Remind me tomorrow** postpones the prompt for 24 hours, even across restarts.
 
 **Download** gets the installer for your platform. Studio checks its size and SHA-256 against the published release. **Install** opens the installer on Windows, macOS, DEB or RPM systems. A writable AppImage replaces itself. Reopen Studio to use the new version. A Linux source checkout or extracted archive offers a separate AppImage and preserves your current installation.
 
 ## Model setup
 
-For a short setup test, use **Models → Add a model → Qwen2.5 0.5B**. The pinned Q4_K_M file is 491,400,032 bytes. Studio validates SHA-256 before publishing a download. Choosing the same revision and file lets it resume a partial transfer.
+For a short setup test, use **Models → + → Qwen2.5 0.5B**. The pinned Q4_K_M file is 491,400,032 bytes. Studio validates SHA-256 before publishing a download. Choosing the same revision and file lets it resume a partial transfer.
 
 For the Mosaic Qwen4 pair, keep the following files in one folder and choose the folder or either part. Studio verifies the complete pair on import.
 
@@ -70,15 +70,17 @@ Choose **Balanced** and start with 8K. Larger windows increase memory demand. Op
 
 ### DFlash2 chat
 
-Open the verified pair and select **Priority → DFlash2 → Load model**. Studio checks the included draft's SHA-256 and verifies its initialization in the local worker. If the check fails, reinstall the complete package or choose Balanced. No separate server or draft download is needed in a binary install.
+Open the verified pair and select **Mode → DFlash2 → Load**. Studio checks the included draft's SHA-256 and verifies its initialization in the local worker. If the check fails, reinstall the complete package or choose Balanced. No separate server or draft download is needed in a binary install.
 
 DFlash2 supports the 8K, 16K, 32K, 64K and 128K setup choices. It uses greedy chat, keeps prompt caching off and can answer differently from Balanced. The bundled draft uses intermediate features of Qwen4 35B A3B. Other GGUF models use their own metadata, tokenizer and standard worker. Changing tool permissions keeps the current model and context window loaded.
 
-On a Linux sm_86 development machine with the original Unified files and the local CUDA research runtime, 8K and 128K can use the cached verifier. **Adaptive expert cache** sizes the cache at launch within the configured RAM and GPU budgets. **Resident experts** requires more free memory. This verifier checks greedy tokens against its own target. Its output can differ from the packaged Balanced profile. Use `--dflash --bundled` to test the portable draft explicitly.
+On a Linux sm_86 development machine with the original Unified files and the local CUDA research runtime, 8K and 128K can use the cached verifier. Other contexts read experts from the drive, so replies can be slow. Studio says so before you load. **Adaptive expert cache** sizes the cache at launch within the configured RAM and GPU budgets. **Resident experts** requires more free memory. This verifier checks greedy tokens against its own target. Its output can differ from the packaged Balanced profile. Use `--dflash --bundled` to test the portable draft explicitly.
+
+With the 0.3.0 verifier, **GPU memory** offers **6 GB** and **8 GB**. The smaller size is the default. The larger one is faster at 128K and needs 9.5 GiB of free GPU memory. At 16K, 32K and 64K, DFlash2 loads this verifier's 128K window, so those sizes use the same memory as 128K. Other builds of the verifier are used if the new one is missing. Set `MOSAIC_WIDE=0` to skip it.
 
 ### Local server
 
-This is part of 0.2.0. Open **Server → Start server** to let other apps use your models. The base URL is `http://localhost:8642/v1`. Chats in Studio and requests from other apps share one loaded model.
+This is part of 0.2.0. Open **Server → Start** to let other apps use your models. The base URL is `http://localhost:8642/v1`. Chats in Studio and requests from other apps share one loaded model.
 
 ```sh
 curl http://localhost:8642/v1/models
@@ -94,15 +96,15 @@ curl http://localhost:8642/v1/chat/completions \
 | `/v1/messages`, `/v1/messages/count_tokens` | Anthropic |
 
 - **Load models on request** loads the model a request names, or the last one you used.
-- **Require the API key** rejects requests without the key shown on the page.
-- **Let other devices connect** listens on your network and always requires the key. Traffic is plain HTTP, so use it only on a network you trust.
-- **Let websites connect** allows pages from other origins. Local pages and desktop apps work without it.
+- **Require API key** rejects requests without the key shown on the page.
+- **Other devices can connect** listens on your network and always requires the key. Traffic is plain HTTP, so use it only on a network you trust.
+- **Websites can connect** allows pages from other origins. Local pages and desktop apps work without it.
 
 DFlash2 always uses greedy decoding, including for requests that ask for another temperature. The request list keeps the path, status and token counts. It does not store prompts or replies.
 
 ### Chat and tool permissions
 
-Use the permissions control beside the model in the composer. Switching permissions or sending a tool request keeps the active worker and its decoding profile. Studio tells the model the host operating system and CPU architecture. Existing Chat and Agent histories appear together. Changing permissions preserves the conversation. Add a project by dropping a folder into the chat or using **Choose project**. Start a new chat for another folder.
+Use the permissions control in the message box. Switching permissions or sending a tool request keeps the active worker and its decoding profile. Studio tells the model the host operating system and CPU architecture. Existing Chat and Agent histories appear together. Changing permissions preserves the conversation. Add a project by dropping a folder into the chat or using **Folder**. Chats with a folder are grouped under **Projects**. Start a new chat for another folder.
 
 - **Chat** disables new tool calls. **Ask first** prompts before a file operation or a supported test.
 - **Read only** permits listing and reading files and using the calculator.
@@ -113,14 +115,14 @@ If a text reply reaches its limit, the partial text stays in the thread. Type **
 
 ### Memory and unloading
 
-Choose **Unload** in **Models** to release a local worker. With an external server, **Disconnect** leaves that server running. Finish or stop a pending response first. Chat history and original model files stay in place.
+Open the model menu at the top right and choose **Unload** to release a local worker. With an external server, **Disconnect** leaves that server running. Finish or stop a pending response first. Chat history and original model files stay in place.
 
-**RAM limit** applies on the next local load and persists across launches. **Auto** follows available memory. Drag the slider to set a limit in whole GiB. The meters show estimated use divided by the working budget. The line below reports installed and currently available RAM. When replacing a loaded model, Studio plans against its pre-load snapshot and checks resources again after unloading.
+**RAM limit** applies on the next local load and persists across launches. **Auto** follows available memory. Drag the slider to set a limit in whole GiB. The memory map shows estimated use against the working budget, plus memory used by other apps. When replacing a loaded model, Studio plans against its pre-load snapshot and checks resources again after unloading.
 
 - Linux caps the worker at the smaller of the requested limit and available RAM minus 10 GiB. Auto requests 10 GiB. At 80% of the cap Linux starts reclaiming pages. A 4 GiB cap therefore gives a 3.2 GiB working budget if enough RAM is available. The cap includes file cache and excludes the Studio interface. **Low RAM** maps expert weights on demand and uses the 6 GiB GPU profile. Expect more disk reads. The estimate for mapped weights is a startup minimum.
 - Windows and macOS reserve 2 GiB for the system. A manual limit stops the worker when its sampled resident memory exceeds the setting. The 250 ms sampling interval allows brief overshoots. Dedicated video memory is separate. The native worker chooses layer placement at launch.
 
-On Linux, Studio watches NVMe temperature readings during local use. At 64 °C composite or 82 °C on Sensor 1, it warns you and paces large file checks and mapped reads. Pauses increase as the drive gets hotter. Turn pacing on or off in **Settings → This computer → Pace SSD reads**. The emergency cutoff remains active at 70 °C composite or 85 °C on Sensor 1. The check covers all NVMe drives reporting those sensor labels. Windows and macOS lack this sensor integration. The Unified idle timeout is 15 minutes. System memory pressure can still release a model sooner.
+On Linux, Studio watches NVMe temperature readings during local use. At 64 °C composite or 82 °C on Sensor 1, it warns you and paces large file checks and mapped reads. Pauses increase as the drive gets hotter. Turn pacing on or off in **Settings → This computer → Pace SSD reads**. The emergency cutoff remains active at 70 °C composite or 85 °C on Sensor 1. The check covers all NVMe drives reporting those sensor labels. Windows and macOS lack this sensor integration. The Unified idle timeout is 15 minutes. Lasting memory pressure releases an idle model after a minute, or after five seconds when less than 9 GiB is available. Typing a message counts as use.
 
 ## Build the native app
 

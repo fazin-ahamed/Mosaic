@@ -10,6 +10,7 @@ def main():
     cpp=(B/"runtime.cpp").read_text()
     cpp=edit(cpp, "static constexpr size_t budget = 4608ull << 20;", "static size_t budget;")
     cpp=edit(cpp, "98ull << 20", "8ull << 20")
+    cpp=edit(cpp, "if(l>=GGML_LOG_LEVEL_WARN &&", "if((l>=GGML_LOG_LEVEL_WARN || getenv(\"MOSAIC_LOG\")) &&")
     cpp=edit(cpp, "mp.n_gpu_layers=99;", "CHECK(budget); mp.lazy_mode=LLAMA_LAZY_MODE_ON; mp.n_gpu_layers=99;")
     cpp=edit(cpp, "p.n_seq_max=context>8192 && !shared_archive ? 1 : 2;", "p.n_seq_max=shared_archive ? 2 : 1;")
     cpp=cpp[:cpp.index("static const Expert *prepare(")]+'#include "cache.h"\n'+cpp[cpp.index("static float *forward("):]
@@ -42,7 +43,7 @@ def main():
                 "        ahead::record(trial_tokens[kept],kept);\n        memset(levels,1,layers*top);")
     header=edit(header,"return initial ? double(initial[l*experts+e]) : heat[l][e];",
                 "if (!bank[e].weights.gate) return -1.; return initial ? double(initial[l*experts+e]) : heat[l][e]+2.*double(on_gpu(bank[e].weights));")
-    (WORK/"speculation.h").write_text(header)
+    (WORK/"speculation.h").write_text(header+Path(__file__).with_name("trim.h").read_text())
     cuda=ROOT/"artifacts/goal_loop/run-20270101-native/gpu1/work"
     link(cuda,dict(base=policy["chosen"]["slots"],overhead=1360<<20),
          graph=(cuda/"graph.cpp").read_text())

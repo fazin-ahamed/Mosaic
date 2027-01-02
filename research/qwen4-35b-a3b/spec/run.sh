@@ -9,6 +9,9 @@ if [[ ${1:-} == overlap-* ]]; then o=$PWD/artifacts/goal_loop/run-20270101-overl
 if [[ ${1:-} == release-* ]]; then o=$PWD/artifacts/goal_loop/run-20270101-release; fi
 if [[ ${1:-} == q8* ]]; then o=$PWD/artifacts/goal_loop/run-20270102-cache-lab; fi
 if [[ ${1:-} == adaptive* ]]; then o=$PWD/artifacts/goal_loop/run-20270102-auto; fi
+if [[ ${1:-} == elastic* ]]; then o=$PWD/artifacts/goal_loop/run-20270102-elastic; fi
+if [[ ${1:-} == width-* ]]; then o=$PWD/artifacts/goal_loop/run-20270102-width; fi
+if [[ ${1:-} == four-* ]]; then o=$PWD/artifacts/goal_loop/run-20270102-verify4; fi
 py=.venv-cu/bin/python
 [[ -x $py ]] || py=.venv/bin/python
 tag=${1:?fresh run name}; shift
@@ -28,14 +31,21 @@ case "$1" in
   app) shift; set -- cargo "$@" --manifest-path studio/Cargo.toml --target-dir studio/target --locked --offline -j 1 ;;
   draft_top) set -- "$py" -B -u "$d/draft_top.py" ;;
   packed_draft) set -- "$py" -B -u "$d/packed_draft.py" ;;
-  build|audit|check_app|tests|native_test|package_native|measure|verify_long|cuda_cache|lowmem|profile_gpu|replay_cache) action=$1; shift; set -- "$py" -B -u "$d/$action.py" "$@" ;;
+  build|wide|audit|check_app|check_weft|check_relay|tests|native_test|package_native|measure|verify_long|cuda_cache|lowmem|profile_gpu|replay_cache) action=$1; shift; set -- "$py" -B -u "$d/$action.py" "$@" ;;
   --compact) shift; ram=10; set -- "$d/worker.sh" --paged "$@" ;;
+  --four)
+    [[ $tag == four-* ]] || exit 2
+    shift
+    ram=6
+    set -- env MOSAIC_PACKED_DRAFT=1 MOSAIC_AUTO_CACHE=1 MOSAIC_AUTO_WIDTH=1 \
+      MOSAIC_STUDIO_SESSION=1 MOSAIC_EXPERT_AIO=1 MOSAIC_VRAM_MIB=4096 \
+      "$d/worker.sh" --shared 8192 bench --packed-draft "$@" ;;
   measure_bpw|traffic) set -- "$d/worker.sh" --paged 131072 "$@" ;;
   bench|check_chat|--paged|--pipeline|--shared) profile=full; ram=10; set -- "$d/worker.sh" "$@" ;;
   *) exit 2 ;;
 esac
 if [[ $tag == q8* ]]; then ram=4; fi
-if [[ $tag == adaptive* ]]; then ram=6; fi
+if [[ $tag == adaptive* || $tag == elastic* ]]; then ram=6; fi
 "$py" scripts/mosaic_local_run.py --profile "$profile" --host-cap-gib "$ram" --seconds 1200 \
  --run-dir "$o/$tag" --env OPENBLAS_NUM_THREADS=1 --env OMP_NUM_THREADS=1 \
  --env MKL_NUM_THREADS=1 --env PYTHONDONTWRITEBYTECODE=1 -- "$@" >"$o/$tag.log" 2>&1 || {

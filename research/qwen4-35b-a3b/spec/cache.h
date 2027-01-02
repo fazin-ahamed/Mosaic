@@ -2,6 +2,12 @@
 // the original GGUF. All three projections share one lifetime and eviction.
 static int host_slots[layers], device_slots[layers];
 static size_t overflow_start;
+// Retain every address used by the resident fast path and enough permanent
+// slots for any captured parallel layer. Extra slots can be discarded once
+// at a committed boundary without rebuilding the model or recomputing KV.
+static int core_slots[layers];
+static size_t core_end, core_bytes;
+static bool split_bank;
 // Prompt batches and verifier batches never overlap. During verification
 // the front of the prompt spill can hold more persistent packets. The tail
 // still has to fit one complete worst-case verifier batch on any layer.
@@ -17,6 +23,7 @@ static cudaEvent_t selected_event, resolved_event;
 
 #include "demand.h"
 static void close_pipeline() {
+    split_bank=false;
     demand::stop();
     demand::reset_history();
     budget_pipeline(nullptr,nullptr,nullptr,0,nullptr);
@@ -91,6 +98,17 @@ static void install_cache(const int *layout,const double *prior) {
     cold=static_cast<char *>(p);
     madvise(cold,address_space,MADV_NOHUGEPAGE);
     size_t pos=0,host=0;
+    core_end=core_bytes=0;
+    for(int l=0;l<layers;l++) {
+        const int r=host_slots[l], available=experts-device_slots[l];
+        const int parallel=(verify_depth+1)*top;
+        core_slots[l]=r==available ? r : r>=parallel ? parallel : std::min(r,top);
+        core_end+=length(l,1)*core_slots[l];
+        core_bytes=std::max(core_bytes,length(l,1)*(available-core_slots[l]));
+    }
+    core_bytes+=core_end; // Includes the larger prefill spill after contraction.
+    const bool elastic=core_bytes+(64ull<<20)<=cold_bytes;
+    size_t extra=core_end;
     constexpr int tile=8;
     std::vector<char> block(length(39,1)*tile);
     for(int l=0;l<layers;l++) {
@@ -101,9 +119,9 @@ static void install_cache(const int *layout,const double *prior) {
         });
         const size_t n=length(l,1);
         int used=0, resident=0;
-        bool keep[experts]={};
+        int keep[experts]={};
         for(int e:order) if(!layout[l*experts+e] && used<host_slots[l]) {
-            keep[e]=true;
+            keep[e]=!elastic || used<core_slots[l] ? 1 : 2;
             used++;
         }
         // Keep the ranking but load consecutive file ranges, including the
@@ -135,10 +153,11 @@ static void install_cache(const int *layout,const double *prior) {
                 control->bank[l][e].weights=entry(l,1,arena+pos);
                 pos+=n;
             } else if(keep[e]) {
-                CHECK(host+n<=overflow_start);
-                dst=cold+host;
-                control->bank[l][e].weights=entry(l,1,cold+host);
-                host+=n;
+                size_t &cursor=keep[e]==1 ? host : extra;
+                CHECK(cursor+n<=overflow_start);
+                dst=cold+cursor;
+                control->bank[l][e].weights=entry(l,1,dst);
+                cursor+=n;
             } else continue;
             memcpy(dst,block.data()+slot*g,g);
             memcpy(dst+g,block.data()+(tile+slot)*g,g);
@@ -150,10 +169,13 @@ static void install_cache(const int *layout,const double *prior) {
         CHECK(!posix_fadvise(fd,0,0,POSIX_FADV_DONTNEED));
         usleep(150000);
     }
-    CHECK(host==overflow_start);
+    CHECK(elastic ? host==core_end && extra==overflow_start : host==overflow_start);
     CHECK(!posix_fadvise(fd,0,0,POSIX_FADV_RANDOM));
+    // A prefill DMA may span the future trim boundary. CUDA requires
+    // its entire source to belong to a single registration.
     GPU(cudaHostRegister(cold,cold_bytes,cudaHostRegisterMapped));
     registered=true;
+    split_bank=elastic;
     char *mapped=nullptr;
     GPU(cudaHostGetDevicePointer(&mapped,cold,0));
     CHECK(mapped==cold);
@@ -173,7 +195,7 @@ static void install_cache(const int *layout,const double *prior) {
     if(!ahead::mode) demand::start();
     budget_pipeline(fill_stream,selected_event,resolved_event,mask,arena+pos);
     fprintf(stderr,"parallel layer mask: %010llx\n",(unsigned long long)mask);
-    fprintf(stderr,"mapped expert bytes: %zu, device: %zu, spill: %zu\n",cold_bytes,pos,cold_bytes-host);
+    fprintf(stderr,"mapped expert bytes: %zu, device: %zu, spill: %zu\n",cold_bytes,pos,cold_bytes-overflow_start);
 }
 
 // Enqueued between selection and projection on the same CUDA stream. A

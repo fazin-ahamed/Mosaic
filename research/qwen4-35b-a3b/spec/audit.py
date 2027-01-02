@@ -13,7 +13,9 @@ def check(ok,msg):
     if not ok: raise ValueError(msg)
 
 
-def read_worker(folder):
+def read_worker(folder, *, dynamic=False):
+    trim=folder/"trim.json"
+    check(dynamic or not trim.exists(),"cache changed during fixed-placement comparison")
     status=json.loads((folder/"supervisor.json").read_bytes())
     check(status["exit_code"]==0 and status["stopped_reason"] is None and
           status["cgroup_swap_peak_bytes"]==0, "unclean worker")
@@ -25,13 +27,25 @@ def read_worker(folder):
                 min_available_gib=status["min_mem_available_gib"])
     if (folder/"storage.json").is_file():
         plan=json.loads((folder/"storage.json").read_bytes())
+        limit=plan.get("gpu_cap_mib",cap)
+        check(limit in (4096,cap) and peak<=limit<=cap,"worker GPU limit exceeded")
+        result.update(gpu_limit_mib=limit)
         result.update(cache_bytes=plan["host"],device_cache_bytes=plan["device"],
                       packed_draft=plan.get("packed_draft",False))
+        if trim.exists():
+            from placement import compact_bank
+            event=json.loads(trim.read_bytes())
+            remaining,spill=compact_bank(plan)
+            check(event["before"]==plan["host"] and event["after"]==remaining
+                  and event["overflow"]==spill and event["released"]==plan["host"]-remaining>0
+                  and event["trigger"] in ("memory_stall","low_available","allocation_burst","swap_out"),
+                  "invalid or simulated cache contraction")
+            result.update(contraction=event)
     return result
 
 
-def read(folder):
-    worker=read_worker(folder)
+def read(folder, *, dynamic=False):
+    worker=read_worker(folder,dynamic=dynamic)
     rows={}
     for line in (folder/"answers.jsonl").read_text().splitlines():
         q=json.loads(line)
@@ -96,10 +110,11 @@ if __name__=="__main__":
     batches={}
     workers={}
     plans={}
-    for tag in sys.argv[1:]:
+    dynamic=sys.argv[1:2]==["--dynamic"]
+    for tag in sys.argv[2 if dynamic else 1:]:
         folder=(DEST.parent/tag).resolve()
         check(folder.parent==DEST.parent,"wrong experiment folder")
-        data,workers[tag]=read(folder)
+        data,workers[tag]=read(folder,dynamic=dynamic)
         check(not batches.keys() & data.keys(),"duplicate measurement mode")
         if (folder/"storage.json").is_file():
             plan=json.loads((folder/"storage.json").read_bytes())
@@ -111,9 +126,12 @@ if __name__=="__main__":
                     "expert_prefetch","continuation","direct_index","history","adaptive_width","adaptive_cache"):
             check("audit" in plans and "timed" in plans and
                   plans["audit"].get(key)==plans["timed"].get(key), "unmatched packed run: "+key)
+    if dynamic:
+        check(any("contraction" in w for w in workers.values()),"missing verified contraction")
     summary=report(batches)
     print(summary)
-    (DEST/"audit.json").write_text(json.dumps(dict(workers=workers,results=summary),indent=2)+"\n")
+    filename="dynamic.json" if dynamic else "audit.json"
+    (DEST/filename).write_text(json.dumps(dict(workers=workers,results=summary),indent=2)+"\n")
     check(set(summary)=={"serial","audit","timed"} and all(not x["disagreements"] for x in summary.values()),
           "native verification failed")
     refs=[fingerprint(row) for row in batches["serial"]]

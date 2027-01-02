@@ -185,6 +185,7 @@ pub fn launch(rt: Handle, home: PathBuf, book: Book) -> Result<()> {
             commands::set_server,
             commands::refresh,
             commands::set_ram_limit,
+            commands::set_more_vram,
             commands::set_backend,
             commands::set_theme,
             commands::set_flag,

@@ -20,6 +20,8 @@ pub struct Config {
     #[serde(default)]
     pub ram_limit_gib: u32,
     #[serde(default)]
+    pub more_vram: bool,
+    #[serde(default)]
     pub backend: crate::native::WindowsBackend,
     pub model: Model,
     pub ctx: u32,
@@ -99,6 +101,7 @@ fn server() -> PathBuf {
 }
 
 pub fn has_draft_worker(ctx: u32) -> bool {
+    let ctx = mosaic::window(ctx, mosaic::PAGED);
     if mosaic::draft_window(ctx) && mosaic::draft_path().is_file() {
         return true;
     }
@@ -124,6 +127,7 @@ pub fn cached_draft(model: &Model, dev: &Device, ctx: u32) -> Option<u64> {
 }
 
 fn cached_draft_in(root: &Path, model: &Model, dev: &Device, ctx: u32) -> Option<u64> {
+    let ctx = mosaic::window(ctx, mosaic::PAGED);
     if !cfg!(all(target_os = "linux", target_arch = "x86_64"))
         || !model.unified
         || !matches!(ctx, 8192 | mosaic::LONG)
@@ -172,6 +176,8 @@ fn cached_draft_in(root: &Path, model: &Model, dev: &Device, ctx: u32) -> Option
 
 // The optional local CUDA overlay is not part of the portable installer.
 // The worker verifies the binary digests before loading any of these files.
+// It verifies up to eight tokens per step. See spec/wide.py.
+const WIDE: &str = "run-20270102-width/width-build21";
 const ELASTIC: &str = "run-20270102-elastic/native4";
 const PACKED: &str = "run-20270101-release/release-io1";
 
@@ -194,6 +200,15 @@ fn packed_profile(root: &Path, ctx: u32) -> Option<&'static str> {
         let path = artifacts.join(dir);
         path.join("build.json").is_file() && path.join("work/live.so").is_file()
     };
+    if ready(WIDE)
+        && artifacts
+            .join(WIDE)
+            .join("work/libggml-cuda.so.1")
+            .is_file()
+        && std::env::var("MOSAIC_WIDE").as_deref() != Ok("0")
+    {
+        return Some(WIDE);
+    }
     if ready(ELASTIC) && std::env::var("MOSAIC_PREFETCH").as_deref() != Ok("1") {
         return Some(ELASTIC);
     }
@@ -275,7 +290,12 @@ pub fn guarded_worker(args: &[String]) -> Result<()> {
         let (build, mode) = dflash_worker(ctx, slots);
         if let Some(mode) = mode {
             cmd.arg(mode).arg(ctx.to_string());
-            if build == ELASTIC || (ctx == 8192 && build == PACKED) {
+            if matches!(build, WIDE | ELASTIC) || (ctx == 8192 && build == PACKED) {
+                if build == WIDE {
+                    cmd.env("MOSAIC_WIDE", "1");
+                } else {
+                    cmd.env_remove("MOSAIC_WIDE");
+                }
                 cmd.env("MOSAIC_PACKED_DRAFT", "1");
                 cmd.env("MOSAIC_EXPERT_AIO", "1");
                 cmd.env("MOSAIC_AUTO_CACHE", "1");
@@ -446,6 +466,35 @@ pub fn guarded_worker(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+// The worker's RAM and how much it has read from the drive. It prints nothing
+// for most of a load, but these two keep moving. Linux only.
+fn load_progress(dir: &Path) -> Option<(u64, u64)> {
+    let samples = fs::read_to_string(dir.join("supervisor_samples.jsonl")).ok()?;
+    let sample: Value = samples
+        .lines()
+        .rev()
+        .find_map(|l| serde_json::from_str(l).ok())?;
+    let mut pids = vec![sample["pid"].as_u64()?];
+    let mut total = 0;
+    while let Some(pid) = pids.pop() {
+        let Ok(io) = fs::read_to_string(format!("/proc/{pid}/io")) else {
+            continue;
+        };
+        total += io
+            .lines()
+            .find_map(|l| l.strip_prefix("read_bytes: ")?.parse::<u64>().ok())
+            .unwrap_or_default();
+        let children = fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"));
+        pids.extend(
+            children
+                .unwrap_or_default()
+                .split_whitespace()
+                .filter_map(|p| p.parse::<u64>().ok()),
+        );
+    }
+    Some((sample["worker_rss_bytes"].as_u64()?, total))
+}
+
 fn stop_message(dir: &Path) -> String {
     let record = fs::read_to_string(dir.join("supervisor.json")).unwrap_or_default();
     let record = serde_json::from_str::<Value>(&record).unwrap_or_default();
@@ -545,6 +594,7 @@ impl Engine {
     pub fn managed(mut self, model: Model) -> Self {
         self.config = Some(Config {
             ram_limit_gib: 0,
+            more_vram: false,
             backend: Default::default(),
             model,
             ctx: 8192,
@@ -664,7 +714,9 @@ impl Engine {
         home: &Path,
         progress: impl Fn(&str) -> Result<()>,
     ) -> Result<Self> {
-        let mut dev = Device::detect_for(cfg.backend).with_limit(cfg.ram_limit_gib);
+        let mut dev = Device::detect_for(cfg.backend)
+            .with_limit(cfg.ram_limit_gib)
+            .with_more_vram(cfg.more_vram);
         cfg.backend = dev.backend;
         let msc = cfg.model.unified;
         let dflash = msc && mosaic::speculative(cfg.slots);
@@ -683,26 +735,30 @@ impl Engine {
                 return Err(err);
             }
             progress(&format!(
-                "Waiting for memory  ·  {:.1} GiB RAM and {:.1} GiB GPU needed",
+                "Waiting for {:.1} GiB RAM and {:.1} GiB GPU",
                 ring.min_host() as f64 / model::GIB as f64,
                 ring.min_gpu() as f64 / model::GIB as f64
             ))?;
             tokio::time::sleep(Duration::from_secs(2)).await;
-            dev = Device::detect().with_limit(cfg.ram_limit_gib);
+            dev = Device::detect()
+                .with_limit(cfg.ram_limit_gib)
+                .with_more_vram(cfg.more_vram);
         }
         if bundled {
-            progress("Checking bundled DFlash2 model")?;
+            progress("Checking DFlash2")?;
             mosaic::verify_draft(&mosaic::draft_path())?;
         }
         if !crate::native::ENABLED
             && (!dflash || bundled)
             && (msc || server().starts_with(mosaic::runtime()))
         {
-            progress("Checking Mosaic CUDA runtime")?;
+            progress("Checking runtime")?;
             mosaic::prepare_runtime()?;
         }
         ensure!(
-            model::inspect_with_status(&cfg.model.path, &progress)? == cfg.model,
+            // Hashing blocks. Let the task that shows its progress run elsewhere.
+            tokio::task::block_in_place(|| model::inspect_with_status(&cfg.model.path, &progress))?
+                == cfg.model,
             "Model files changed. Reimport the model first."
         );
         if msc && !crate::native::ENABLED {
@@ -727,7 +783,9 @@ impl Engine {
                     steady + 1
                 };
                 if steady >= 4 {
-                    dev = Device::detect().with_limit(cfg.ram_limit_gib);
+                    dev = Device::detect()
+                        .with_limit(cfg.ram_limit_gib)
+                        .with_more_vram(cfg.more_vram);
                     if ring.check(&dev, cfg.ctx).is_ok() {
                         break;
                     }
@@ -737,11 +795,11 @@ impl Engine {
                     bail!("Memory is still busy. Free some RAM before retrying.");
                 }
                 progress(if warm && start.elapsed().as_secs() < 5 {
-                    "Files verified · Waiting for the drive to cool"
+                    "Cooling drive"
                 } else if tight || dev.gpu_free < ring.min_gpu() {
-                    "Files verified · Waiting for memory pressure to settle"
+                    "Waiting for memory"
                 } else {
-                    "Checking available memory"
+                    "Checking memory"
                 })?;
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
@@ -824,13 +882,7 @@ impl Engine {
             } else {
                 err
             })?);
-        progress(if dflash {
-            "Starting Mosaic · Loading DFlash2 and verifier"
-        } else if msc {
-            "Starting Mosaic · Loading expert cache"
-        } else {
-            "Loading under the memory guard"
-        })?;
+        progress("Loading")?;
         let mut child = guard.spawn()?;
         let exited = Arc::new(OnceLock::new());
         let output = dir.clone();
@@ -874,6 +926,15 @@ impl Engine {
         };
         let started = Instant::now();
         let mut seconds = 0;
+        let mut percent = 0;
+        // A load first fills RAM, then copies weights out of the files. Each
+        // takes about half of the time.
+        let (host, read) = if msc {
+            let host = ring.estimated_host(&dev);
+            (host, host + ring.estimated_device(&dev))
+        } else {
+            (cfg.model.bytes, cfg.model.bytes)
+        };
         let load_seconds = match (msc, cfg.ctx) {
             (true, mosaic::LONG) => 600,
             (true, _) => 600,
@@ -881,16 +942,21 @@ impl Engine {
         };
         while started.elapsed() < Duration::from_secs(load_seconds) {
             tokio::time::sleep(Duration::from_millis(250)).await;
-            if msc && started.elapsed().as_secs() > seconds {
+            if started.elapsed().as_secs() > seconds {
                 seconds = started.elapsed().as_secs();
-                let mode = if dflash {
-                    "Unified and DFlash2"
-                } else if cfg.slots == mosaic::LOW_MEMORY {
-                    "Unified in Low RAM mode"
+                if let Some((rss, bytes)) = load_progress(&dir) {
+                    let half = |n: u64, of: u64| (n * 50 / of.max(1)).min(50);
+                    percent = percent.max(half(rss, host) + half(bytes, read)).min(99);
+                }
+                // The worker starts up before it reads any weights. Count
+                // seconds there instead of holding at 0%.
+                progress(&if percent > 0 {
+                    format!("Loading  {percent}%")
+                } else if cfg!(target_os = "linux") {
+                    format!("Starting  {seconds}s")
                 } else {
-                    "Mosaic expert cache"
-                };
-                progress(&format!("Loading {mode}  ·  {seconds}s"))?;
+                    format!("Loading  {seconds}s")
+                })?;
             }
             if let Some(message) = engine.exit_message() {
                 bail!("{message}")
@@ -1232,7 +1298,17 @@ mod tests {
                 assert_eq!(packed_profile(root, 8192), Some(ELASTIC));
                 if std::env::var_os("MOSAIC_VICTIM_MIB").is_none() {
                     assert_eq!(packed_profile(root, mosaic::LONG), Some(ELASTIC));
+                    for ctx in [16384, 65536, mosaic::LONG] {
+                        assert_eq!(cached_draft_in(root, &model, &dev, ctx), Some(mosaic::PAGED));
+                    }
                 }
+            }
+            if std::env::var("MOSAIC_WIDE").as_deref() != Ok("0") {
+                touch(a.join(WIDE).join("build.json"));
+                touch(a.join(WIDE).join("work/live.so"));
+                assert_ne!(packed_profile(root, 8192), Some(WIDE));
+                touch(a.join(WIDE).join("work/libggml-cuda.so.1"));
+                assert_eq!(packed_profile(root, 8192), Some(WIDE));
             }
             assert_eq!(
                 cached_draft_in(root, &model, &dev.clone().with_limit(0), 8192),
@@ -1262,6 +1338,7 @@ mod tests {
         let path = lease.path().to_owned();
         let cfg = Config {
             ram_limit_gib: 0,
+            more_vram: false,
             backend: Default::default(),
             model: Model {
                 unified: true,

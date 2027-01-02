@@ -1,9 +1,10 @@
 import {
-  html, S, set, call, toast, ask, useEffect, useLayoutEffect, useRef, useState,
-  Icon, Button, CopyButton, Menu, Item, Mark, Tiles, Dialog, Segments,
-  bytes, kilo, count, plural, cx, MOD, still,
+  html, S, set, call, ask, useEffect, useLayoutEffect, useRef, useState,
+  Icon, Logo, Bar, Button, CopyButton, Menu, Item, Mark, Segments,
+  bytes, kilo, count, plural, cx, still,
 } from "./lib.js";
 import { Markdown } from "./markdown.js";
+import { Progress } from "./models.js";
 
 // The open chat. Text streams in as deltas; everything else is refetched
 // whenever the backend says the chat changed.
@@ -73,13 +74,6 @@ async function send(id, text, confirmed = false) {
   }
 }
 
-const IDEAS = [
-  ["file-text", "Draft a note", "Help me write a short update about "],
-  ["brain", "Explain a concept", "How does a language model reuse its context?"],
-  ["list-checks", "Plan a project", "Help me plan a small project. Start by asking me about my goals."],
-  ["folder-open", "Explore a folder", "List the project files and explain where to start.", true],
-];
-
 export function Chat() {
   const view = S.view;
   const scroll = useRef();
@@ -112,7 +106,7 @@ export function Chat() {
     ${empty
       ? html`<div class="hello" key="hello">
           <${Mark} size=${52} />
-          <h1>${S.snap.engine ? "Ask anything. It stays on this computer." : "Choose a model to get started."}</h1>
+          <h1>${S.snap.engine ? "Ask anything" : S.snap.job?.kind === "load" ? "Loading" : "Pick a model"}</h1>
         </div>`
       : html`<div class="scroll" ref=${scroll} onScroll=${onScroll} key=${`log${view.id}`}>
           <div class="log" role="log" aria-label="Conversation">
@@ -149,26 +143,30 @@ export function Chat() {
       ${queued.length > 0 && html`<${Queue} items=${queued} waiting=${view.waiting} />`}
       <${Composer} key=${view.id} view=${view} working=${working} empty=${empty} />
       ${empty && !S.snap.engine && html`<${Start} />`}
-      ${empty &&
-      S.snap.engine &&
-      html`<div class="ideas">
-        ${IDEAS.map(
-          ([icon, title, text, folder]) => html`<button
-            type="button"
-            key=${title}
-            onClick=${async () => {
-              if (folder && !view.project && !(await call("pick", { kind: "project", thread: view.id })))
-                return;
-              keepDraft(view.id, text);
-              set({});
-              focusInput();
-            }}
-          >
-            <${Icon} name=${icon} />${title}
-          </button>`,
-        )}
-      </div>`}
+      ${empty && S.snap.engine && !view.project && html`<${Folders} view=${view} />`}
     </div>
+  </div>`;
+}
+
+// Recent project folders, one click from a new chat.
+function Folders({ view }) {
+  const recent = [...S.snap.threads].filter((t) => t.project).sort((a, b) => b.updated - a.updated);
+  const list = [...new Map(recent.map((t) => [t.project, t.project_name]))].slice(0, 3);
+  if (!list.length) return null;
+  return html`<div class="ideas">
+    ${list.map(
+      ([path, name]) => html`<button
+        type="button"
+        key=${path}
+        title=${path}
+        onClick=${async () => {
+          await call("attach_project", { id: view.id, path });
+          focusInput();
+        }}
+      >
+        <${Icon} name="folder" size=${15} />${name}
+      </button>`,
+    )}
   </div>`;
 }
 
@@ -176,17 +174,17 @@ export function Chat() {
 function Start() {
   const { models, job, busy } = S.snap;
   const go = (page) => set({ page: { ...S.page, ...page } });
-  if (job?.kind === "load")
-    return html`<p class="working center" role="status"><${Mark} size=${14} live /><span>${job.label}</span></p>`;
+  if (job?.kind === "load") return html`<div class="quick"><${Progress} job=${job} /></div>`;
   if (!models.length)
     return html`<div class="ideas">
-      <${Button} kind="primary" icon="plus" onClick=${() => go({ name: "models" })}>Add a model<//>
+      <${Button} kind="primary" icon="plus" onClick=${() => go({ name: "add" })}>Add a model<//>
     </div>`;
   return html`<ul class="quick">
     ${models.slice(0, 4).map(
       (m) => html`<li key=${m.id}>
         <button type="button" class="main" onClick=${() => go({ name: "model", model: m.id })}>
-          <span class="grow"><b>${m.title}</b><small>${[m.quant, bytes(m.bytes)].filter(Boolean).join(", ")}</small></span>
+          <${Logo} ...${m} size=${20} />
+          <span class="grow"><b>${m.title}</b><small>${[m.quant, bytes(m.bytes)].filter(Boolean).join(" \u00b7 ")}</small></span>
         </button>
         <${Button}
           disabled=${busy}
@@ -267,13 +265,14 @@ const STATES = {
   Unsent: "Not sent.",
 };
 function Stats({ stats, model }) {
+  const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
   const parts = [
-    stats.decode_tps && `${stats.decode_tps.toFixed(1)} tok/s decode`,
+    stats.decode_tps && `${stats.decode_tps.toFixed(1)} tok/s`,
     plural(stats.completion, "token"),
-    stats.first_ms != null && `${count(stats.first_ms)} ms to first text`,
-    `${(stats.elapsed_ms / 1000).toFixed(1)} s total`,
+    secs(stats.elapsed_ms),
   ].filter(Boolean);
-  return html`<span class="stats" title=${model}>${parts.map((p) => html`<span>${p}</span>`)}</span>`;
+  const more = [model, stats.decode_tps && "Speed is decode only", stats.first_ms != null && `First text after ${secs(stats.first_ms)}`];
+  return html`<span class="stats" title=${more.filter(Boolean).join("\n")}>${parts.map((p) => html`<span>${p}</span>`)}</span>`;
 }
 
 const TOOL = {
@@ -409,10 +408,10 @@ function Queue({ items, waiting }) {
 }
 
 const MODES = [
-  ["chat", "message-circle", "Chat", "No tools. Just conversation."],
-  ["ask", "shield-check", "Ask first", "Asks before it reads or changes files."],
-  ["read", "eye", "Read only", "Reads the project. Can't change it."],
-  ["full", "zap", "Full access", "Reads, edits and tests without asking."],
+  ["chat", "message-circle", "Chat", "No tools"],
+  ["ask", "shield-check", "Ask first", "Asks before using files"],
+  ["read", "eye", "Read only", "Can't change files"],
+  ["full", "zap", "Full access", "Edits and tests without asking"],
 ];
 function Composer({ view, working, empty }) {
   const { snap } = S;
@@ -436,6 +435,7 @@ function Composer({ view, working, empty }) {
   const ready = text.trim() && !loading;
   return html`<form
     class="composer"
+    onClick=${(e) => !e.target.closest("button, .menu") && input.current.focus()}
     onSubmit=${(e) => {
       e.preventDefault();
       submit();
@@ -447,10 +447,10 @@ function Composer({ view, working, empty }) {
       value=${text}
       aria-label="Message"
       placeholder=${working
-        ? "Add a follow-up. It waits its turn."
+        ? "Add a follow-up"
         : view.agent
           ? "Describe the task"
-          : "Message Mosaic"}
+          : "Message"}
       onInput=${(e) => {
         keepDraft(view.id, e.currentTarget.value);
         set({});
@@ -480,11 +480,11 @@ function Composer({ view, working, empty }) {
             disabled=${busy}
             label="Let the model work in a folder"
             onClick=${() => call("pick", { kind: "project", thread: view.id })}
-            >Add folder<//
+            >Folder<//
           >`}
       <span class="grow"></span>
+      ${loading && !empty && html`<span class="working" role="status"><${Mark} size=${12} live /><span>${snap.job.label}</span></span>`}
       ${view.usage > 0 && view.ctx > 0 && html`<${Context} used=${view.usage} total=${view.ctx} />`}
-      <${ModelPicker} />
       ${working && !text.trim()
         ? html`<${Button} kind="send" icon="square" size=${13} label="Stop" onClick=${() => call("stop")} />`
         : html`<${Button}
@@ -499,10 +499,13 @@ function Composer({ view, working, empty }) {
   </form>`;
 }
 function Context({ used, total }) {
+  const part = Math.min(1, used / total);
   const label = `${count(used)} of ${count(total)} context tokens used`;
-  return html`<span class="context" title=${label}>
-    <${Tiles} parts=${[["ctx", Math.min(used, total)]]} total=${total} tiles=${8} label=${label} />
-    ${Math.min(100, Math.round((used / total) * 100))}%
+  return html`<span class="context" role="img" aria-label=${label} title=${label}>
+    <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+      <circle cx="10" cy="10" r="7.5" /><circle class="used" cx="10" cy="10" r="7.5" pathLength="100" stroke-dasharray=${`${Math.max(2, part * 100)} 100`} />
+    </svg>
+    ${Math.round(part * 100)}%
   </span>`;
 }
 const RULES = [
@@ -542,64 +545,62 @@ function Permissions({ view, close }) {
       : html`<${Item} icon="sliders-horizontal" title="Choose per tool" onClick=${() => setCustom(true)} />`}`;
 }
 
+/** The one place that says which model is loaded. */
 export function ModelPicker() {
-  const { engine, models, job } = S.snap;
-  const loading = job?.kind === "load";
-  const name = engine?.name || "Choose a model";
+  const { engine, models, job, busy } = S.snap;
+  const loading = job && job.thread == null;
+  const current = models.find((m) => m.id === engine?.model);
+  const go = (page) => set({ page: { ...S.page, ...page } });
+  if (loading)
+    return html`<div class="pill" role="status">
+      <${Mark} size=${13} live /><span>${job.label.replace(/\s+/g, " ")}</span>
+      <${Button} kind="ghost" icon="x" size=${14} label="Cancel" onClick=${() => call("stop")} />
+      <${Bar} percent=${job.percent} />
+    </div>`;
   return html`<${Menu}
-    up
     end
-    width=${340}
+    width=${300}
     openRef=${picker}
-    button=${(p) => html`<${Button} kind=${cx("chip model", !engine && !loading && "call")} ...${p}>
-      <i class=${cx("dot", loading ? "busy" : engine?.sleeping ? "sleep" : engine ? "on" : "")}></i>
-      <span>${loading ? job.label : name}</span><${Icon} name="chevron-down" size=${14} />
-    <//>`}
+    button=${(p) => html`<button type="button" class="pill" ...${p}>
+      ${engine
+        ? html`<${Logo} title=${engine.name} arch=${current?.arch} size=${15} /><span>${engine.name}</span>
+            <i class=${cx("dot", engine.sleeping ? "sleep" : engine.slow ? "slow" : "on")}></i>`
+        : html`<span>No model</span>`}
+      <${Icon} name="chevron-down" size=${14} />
+    </button>`}
   >
-    ${(close) => html`
-      ${models.length === 0 && html`<p class="note pad">Your library is empty.</p>`}
-      ${models.map(
-        (m) => html`<div class="pick" key=${m.id}>
-          <${Item}
-            title=${m.title}
-            hint=${m.loaded ? `Loaded with a ${kilo(engine.ctx)} context` : [m.quant, bytes(m.bytes)].filter(Boolean).join(", ")}
-            on=${m.loaded}
-            disabled=${S.snap.busy && !m.loaded}
-            onClick=${() => {
-              close();
-              if (!m.loaded) call("load", { id: m.id, choice: null, check: false, original: false });
-            }}
-          />
-          <${Button}
-            kind="ghost"
-            icon="sliders-horizontal"
-            label=${`Set up ${m.title}`}
-            onClick=${() => {
-              close();
-              set({ page: { ...S.page, name: "model", model: m.id } });
-            }}
-          />
-        </div>`,
-      )}
-      <hr />
-      ${engine &&
-      html`<${Item}
-        icon="power"
-        title=${engine.external ? "Disconnect" : "Unload model"}
-        disabled=${S.snap.busy}
-        onClick=${() => {
-          close();
-          call("unload");
-        }}
-      />`}
-      <${Item}
-        icon="plus"
-        title="Add a model"
-        onClick=${() => {
-          close();
-          set({ page: { ...S.page, name: "models" } });
-        }}
-      />
-    `}
+    ${(close) => {
+      const run = (f) => () => {
+        close();
+        f();
+      };
+      const loaded = engine && [engine.sleeping ? "Asleep" : "Loaded", `${kilo(engine.ctx)} context`, engine.mode].filter(Boolean).join(" \u00b7 ");
+      return html`
+        ${engine?.slow &&
+        html`<button type="button" class="alert warn" onClick=${run(() => go({ name: "model", model: engine.model }))}>
+          <${Icon} name="triangle-alert" /><span>This setup reads from the drive, so replies can be slow. Change it</span>
+        </button>`}
+        ${models.length === 0 && !engine && html`<p class="note pad">No models yet</p>`}
+        ${engine && !current && html`<${Item} title=${engine.name} hint=${engine.device} on />`}
+        ${models.map(
+          (m) => html`<div class="pick" key=${m.id}>
+            <button
+              type="button"
+              class="item"
+              disabled=${busy && !m.loaded}
+              onClick=${run(() => (m.loaded ? go({ name: "chat" }) : call("load", { id: m.id, choice: null, check: false, original: false })))}
+            >
+              <${Logo} ...${m} size=${18} />
+              <span class="grow"><b>${m.title}</b><small>${m.loaded ? loaded : [m.quant, bytes(m.bytes)].filter(Boolean).join(" \u00b7 ")}</small></span>
+              ${m.loaded && html`<${Icon} name="check" />`}
+            </button>
+            <${Button} kind="ghost" icon="sliders-horizontal" label=${`Set up ${m.title}`} onClick=${run(() => go({ name: "model", model: m.id }))} />
+          </div>`,
+        )}
+        <hr />
+        ${engine && html`<${Item} icon="power" title=${engine.external ? "Disconnect" : "Unload"} disabled=${busy} onClick=${run(() => call("unload"))} />`}
+        <${Item} icon="plus" title="Add a model" onClick=${run(() => go({ name: "add" }))} />
+      `;
+    }}
   <//>`;
 }

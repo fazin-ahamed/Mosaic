@@ -1,55 +1,56 @@
 import {
   html, S, call, ask, useState,
-  Icon, Button, CopyButton, Segments, Switch, kilo, count, cx,
+  Button, CopyButton, Segments, Switch, count, cx,
 } from "./lib.js";
 import { Page } from "./models.js";
 
 const change = (patch) => call("set_server", { change: patch });
 export const baseUrl = (a) => `http://${a.network && a.address ? a.address : "localhost"}:${a.port}/v1`;
 
-export function Server() {
-  const { api: a, models, engine } = S.snap;
+export const SERVER = [
+  ["api", "server", "API"],
+  ["code", "terminal", "Connect an app"],
+  ["requests", "clock", "Requests"],
+  ["other", "plug", "Other servers"],
+];
+export function Server({ part = "api" }) {
+  const { api: a, models } = S.snap;
   const loaded = a.models.find((m) => m.loaded);
   const name = loaded?.name || (a.autoload && a.models[0]?.name) || "model";
-  const state = a.error
+  if (part === "code") return html`<${Page} title="Connect an app"><${Snippets} api=${a} model=${name} /><//>`;
+  if (part === "requests") return html`<${Page} title="Requests"><${Requests} log=${a.log} /><//>`;
+  if (part === "other") return html`<${Page} title="Other servers"><${Connect} /><//>`;
+  const [dot, state, note] = a.error
     ? ["bad", "Not running", a.error]
-    : a.running && !a.starting
-      ? [
-          "on",
-          a.active ? `Answering ${a.active === 1 ? "a request" : `${a.active} requests`}` : "Running",
-          loaded
-            ? `Serving ${engine.name} with a ${kilo(engine.ctx)} context.`
-            : a.autoload && models.length
-              ? "A model loads when the first request arrives."
-              : "Load a model to answer requests.",
-        ]
-      : a.starting
-        ? ["", "Starting", ""]
-        : ["", "Stopped", "Start it to use your model from editors, scripts and other chat apps."];
+    : a.starting
+      ? ["", "Starting"]
+      : a.running
+        ? [
+            "on",
+            a.active ? `Answering ${a.active === 1 ? "a request" : `${a.active} requests`}` : "Running",
+            loaded || (a.autoload && models.length) ? "" : "Load a model to answer requests.",
+          ]
+        : ["", "Stopped"];
   return html`<${Page}
-    title="Server"
-    lead="An OpenAI-compatible API for the model on this computer."
+    title="API"
+    actions=${html`<${Button}
+      kind=${cx("big", !a.on && "primary")}
+      icon=${a.on ? "square" : "play"}
+      size=${a.on ? 13 : 16}
+      onClick=${() => change({ on: !a.on })}
+      >${a.on ? "Stop" : "Start"}<//
+    >`}
   >
     <section class="serve">
-      <header>
-        <i class=${cx("dot", state[0])}></i>
-        <div class="grow" role="status">
-          <h2>${state[1]}</h2>
-          <p class=${state[0]}>${state[2]}</p>
-        </div>
-        <${Button}
-          kind=${cx("big", !a.on && "primary")}
-          icon=${a.on ? "square" : "play"}
-          size=${a.on ? 13 : 16}
-          onClick=${() => change({ on: !a.on })}
-          >${a.on ? "Stop" : "Start server"}<//
-        >
-      </header>
       <dl>
         <div>
-          <dt>Base URL</dt>
+          <dt>Status</dt>
+          <dd role="status"><i class=${cx("dot", dot)}></i>${state}${note && html`<span class=${cx("note", dot)}>${note}</span>`}</dd>
+        </div>
+        <div>
+          <dt>URL</dt>
           <dd><code>${baseUrl(a)}</code></dd>
-          <${CopyButton} text=${baseUrl(a)} label="Copy base URL" />
+          <${CopyButton} text=${baseUrl(a)} label="Copy URL" />
         </div>
         <div>
           <dt>Model</dt>
@@ -59,25 +60,17 @@ export function Server() {
         <${Key} api=${a} />
       </dl>
     </section>
-    <${Snippets} api=${a} model=${name} />
     <section>
-      <h2>Options</h2>
       <${Port} api=${a} />
-      <${Option} api=${a} name="autoload" title="Load models on request" hint="Loads the model a request names, or the last one you used." />
-      <${Option} api=${a} name="require_key" title="Require the API key" hint=${a.network ? "Always on while other devices can connect." : "Requests without the key are refused."} locked=${a.network} />
-      <${Option} api=${a} name="network" title="Let other devices connect" hint=${a.network && a.address ? `Reachable at ${a.address} on your network. Traffic isn't encrypted.` : "Listens on your local network. Your firewall may ask for permission."} />
-      <${Option} api=${a} name="web" title="Let websites connect" hint="Pages on this computer and desktop apps already can. Turn on only for sites you trust." />
-    </section>
-    <${Requests} log=${a.log} running=${a.running} />
-    <section>
-      <h2>Use a server you already run</h2>
-      <p class="sub">Chat here with a model served by another OpenAI-compatible app on this computer.</p>
-      <${Connect} />
+      <${Option} api=${a} name="autoload" title="Load models on request" />
+      <${Option} api=${a} name="require_key" title="Require API key" hint=${a.network && "Always on while other devices can connect"} locked=${a.network} />
+      <${Option} api=${a} name="network" title="Other devices can connect" hint=${a.network && (a.address ? `At ${a.address}, without encryption` : "Without encryption")} />
+      <${Option} api=${a} name="web" title="Websites can connect" hint=${a.web && "Any site you open can use your model"} />
     </section>
   <//>`;
 }
 const Option = ({ api, name, title, hint, locked }) => html`<div class="setting">
-  <div class="grow"><b>${title}</b><small>${hint}</small></div>
+  <div class="grow"><b>${title}</b>${hint && html`<small>${hint}</small>`}</div>
   <${Switch} label=${title} on=${api[name]} disabled=${locked} onChange=${(on) => change({ [name]: on })} />
 </div>`;
 function Key({ api: a }) {
@@ -88,7 +81,7 @@ function Key({ api: a }) {
     <dd>
       ${a.require_key
         ? html`<code>${shown ? a.key : `${a.key.slice(0, 10)}${"\u2022".repeat(14)}`}</code>`
-        : html`Not required. <span class="note">Use any text if an app insists.</span>`}
+        : html`Not required`}
     </dd>
     ${a.require_key &&
     html`<${Button} kind="ghost" icon="eye" size=${15} label=${shown ? "Hide key" : "Show key"} onClick=${() => setShown(!shown)} />
@@ -123,7 +116,7 @@ function Port({ api: a }) {
       save();
     }}
   >
-    <div class="grow"><b>Port</b><small>${good ? "Apps connect to this port." : "Use a number from 1024 to 65535."}</small></div>
+    <div class="grow"><b>Port</b>${!good && html`<small class="bad">Use a number from 1024 to 65535</small>`}</div>
     <label class="port"
       ><input inputmode="numeric" value=${value} aria-label="Port" aria-invalid=${!good} onInput=${(e) => setText(e.currentTarget.value.replace(/\D/g, "").slice(0, 5))} onBlur=${save}
     /></label>
@@ -144,7 +137,6 @@ function Snippets({ api: a, model }) {
       env: `OPENAI_BASE_URL=${url}\nOPENAI_API_KEY=${k}\nOPENAI_MODEL=${model}`,
     })[lang];
   return html`<section>
-    <h2>Connect an app</h2>
     <figure class="code">
       <figcaption>
         <div class="tabs">
@@ -159,16 +151,9 @@ function Snippets({ api: a, model }) {
     </ul>
   </section>`;
 }
-function Requests({ log, running }) {
-  if (!log.length)
-    return running
-      ? html`<section>
-          <h2>Requests</h2>
-          <p class="sub">Nothing yet. Requests appear here without their contents.</p>
-        </section>`
-      : null;
+function Requests({ log }) {
+  if (!log.length) return html`<p class="note">No requests yet</p>`;
   return html`<section>
-    <h2>Requests</h2>
     <table class="data requests">
       <thead>
         <tr>
@@ -201,7 +186,7 @@ function Connect() {
         call("connect", { port: n });
       }}
     >
-      <div class="grow"><b>Find models on a local port</b><small>For example llama.cpp, Ollama or vLLM.</small></div>
+      <div class="grow"><b>Find a local server</b><small>llama.cpp, Ollama, vLLM</small></div>
       <label class="port">localhost:<input inputmode="numeric" value=${port} aria-label="Port to connect to" onInput=${(e) => setPort(e.currentTarget.value.replace(/\D/g, "").slice(0, 5))} /></label>
       <${Button} type="submit" disabled=${!!job || !(n > 0 && n < 65536)}>${job?.kind === "connect" ? "Looking" : "Find"}<//>
     </form>
@@ -210,7 +195,7 @@ function Connect() {
         <div class="grow"><b>${s.name}</b><small>${s.device}</small></div>
         ${engine?.external && engine.name === s.name && engine.device === s.device
           ? html`<span class="ready"><i class="dot on"></i>In use</span>`
-          : html`<${Button} disabled=${busy} onClick=${() => call("use_server", { index })}>Use this model<//>`}
+          : html`<${Button} disabled=${busy} onClick=${() => call("use_server", { index })}>Use<//>`}
       </div>`,
     )}`;
 }

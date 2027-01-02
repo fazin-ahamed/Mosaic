@@ -54,7 +54,7 @@ export function bytes(n) {
   if (n >= 2 ** 20) return `${Math.round(n / 2 ** 20)} MiB`;
   return `${Math.max(n ? 1 : 0, Math.round(n / 1024))} KiB`;
 }
-export const kilo = (n) => `${Math.round(n / 1024)}K`;
+export const kilo = (n) => (n >= 2 ** 20 ? `${+(n / 2 ** 20).toFixed(1)}M` : `${Math.round(n / 1024)}K`);
 export const count = (n) => n.toLocaleString("en-US");
 export const plural = (n, word) => `${count(n)} ${word}${n === 1 ? "" : "s"}`;
 
@@ -87,6 +87,26 @@ export function Icon({ name, size = 16 }) {
   </svg>`;
 }
 
+// The maker's mark, so a model is easy to spot in a list. Many families reuse
+// the Llama architecture, so that one is matched by name only.
+const MAKERS = [
+  [/qwen|qwq/, "qwen", "#8a84ff"],
+  [/deepseek/, "deepseek", "#5786fe"],
+  [/mi[sx]tral|ministral|codestral|devstral|magistral/, "mistralai", "#fa520f"],
+  [/gemma/, "googlegemini", "#5b8def"],
+  [/gpt-?oss/, "openai", "currentColor"],
+  [/\bphi/, "microsoft", "#00a4ef"],
+  [/granite/, "ibm", "#4589ff"],
+  [/nemotron/, "nvidia", "#76b900"],
+  [/smol(lm|vlm)/, "huggingface", "#ffb41f"],
+  [/llama/, "meta", "#0a84ff"],
+];
+export function Logo({ title = "", arch = "", size = 16 }) {
+  const name = `${title} ${/^llama/i.test(arch) ? "" : arch}`.toLowerCase();
+  const [, icon, color] = MAKERS.find(([test]) => test.test(name)) || [0, "box", "var(--sub)"];
+  return html`<span class="logo" style=${{ color, "--size": `${size}px` }}><${Icon} name=${icon} size=${size} /></span>`;
+}
+
 export function Button({ icon, kind = "", label, children, class: extra, size = 16, ...rest }) {
   return html`<button
     type="button"
@@ -98,6 +118,16 @@ export function Button({ icon, kind = "", label, children, class: extra, size = 
     ${icon && html`<${Icon} name=${icon} size=${size} />`}${children}
   </button>`;
 }
+
+/** A bar for anything with a job behind it. Without a percentage it sweeps. */
+export const Bar = ({ percent }) => html`<span
+  class=${cx("track", percent == null && "busy")}
+  role="progressbar"
+  aria-valuenow=${percent}
+  aria-valuemin="0"
+  aria-valuemax="100"
+  ><i style=${{ width: percent == null ? undefined : `${percent}%` }}></i
+></span>`;
 
 export function CopyButton({ text, label = "Copy" }) {
   const [done, setDone] = useState(false);
@@ -259,29 +289,4 @@ export function Mark({ size = 20, live }) {
       ),
     )}
   </svg>`;
-}
-
-// Hand-set tiles are never quite the same shade. Fixed, so nothing flickers.
-const shade = (i) => ((Math.imul(i + 7, 2654435761) >>> 20) % 9) - 4;
-
-/** `parts` is [class, amount]. One tile is `total / tiles`. */
-export function Tiles({ parts, total, tiles, columns, label }) {
-  const kinds = [];
-  for (const [kind, amount] of parts) {
-    let n = Math.round((amount / total) * tiles);
-    if (amount > 0) n = Math.max(1, n);
-    while (n-- > 0 && kinds.length < tiles) kinds.push(kind);
-  }
-  while (kinds.length < tiles) kinds.push("free");
-  return html`<div
-    class="tiles"
-    role="img"
-    aria-label=${label}
-    style=${{ "--columns": columns || tiles }}
-  >
-    ${kinds.map(
-      (kind, i) =>
-        html`<i key=${i} class=${kind} style=${{ "--s": shade(i), "--i": i % (columns || 1e9) }} />`,
-    )}
-  </div>`;
 }

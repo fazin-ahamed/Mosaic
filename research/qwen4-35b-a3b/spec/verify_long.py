@@ -76,6 +76,8 @@ def main(kind, *tags):
         check(storage.get("hashes"),"missing build hashes")
         builds.append((storage["hashes"],storage.get("continuation",False),storage.get("balance_host",False),
                        storage.get("history",0),storage.get("expert_prefetch",False)))
+        if storage.get("adaptive_cache") or storage.get("adaptive_width"):
+            builds[-1]+=(storage["slots"],storage["ram"],storage["adaptive_cache"],storage["adaptive_width"])
         if "history" in storage:
             check(0<=storage["history"]<=1024<<20 and storage["history"]+storage["host"]+
                   storage["overhead"]<storage["host_limit"], "invalid history budget")

@@ -194,6 +194,13 @@ pub fn set_ram_limit(app: State<App>, gib: u32) {
     })
 }
 #[tauri::command]
+pub fn set_more_vram(app: State<App>, on: bool) {
+    app.update(|s, core| {
+        s.book.more_vram = on;
+        s.save(core)
+    })
+}
+#[tauri::command]
 pub fn set_backend(app: State<App>, backend: WindowsBackend) -> Reply<()> {
     reply(app.update(|s, core| s.choose_backend(core, backend)))
 }

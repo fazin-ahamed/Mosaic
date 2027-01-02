@@ -82,6 +82,7 @@ fn run() -> Result<()> {
             let input = std::fs::read_to_string(args.get(3).context("Use studio/qualify.py")?)?;
             let cfg = engine::Config {
                 ram_limit_gib: 0,
+                more_vram: false,
                 backend,
                 model: m,
                 ctx: mosaic::LONG,
@@ -201,6 +202,7 @@ async fn smoke(
     );
     let cfg = engine::Config {
         ram_limit_gib,
+        more_vram: std::env::args().any(|a| a == "--more-vram"),
         backend: native::override_backend()?.unwrap_or_default(),
         model,
         ctx: if unified { window } else { 4096 },

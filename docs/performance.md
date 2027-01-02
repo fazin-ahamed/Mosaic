@@ -1,5 +1,26 @@
 # Qwen4 Unified verification
 
+## Eight-row verifier at 128K, Studio 0.3.0 development worker
+
+**69 to 75 visible decode tokens/s** with an 8 GiB GPU limit and **45 to 55** with 6 GiB, on one RTX 3060 12 GiB with 31 GiB of system RAM. The previous verifier reached 35.8. The 100 tokens/s goal remains open.
+
+| Five restored 128K prompts, greedy | Previous | 8 GiB limit, two runs | 6 GiB limit, two runs |
+| --- | ---: | ---: | ---: |
+| Visible decode tokens/s | 35.82 | 69.36, 74.72 | 45.42, 55.45 |
+| Peak worker VRAM | 7,494 MiB | 7,600 MiB | 6,054, 6,118 MiB |
+| Peak charged worker RAM | 3.06 GiB | 4.25, 4.86 GiB | 4.53, 4.81 GiB |
+| Reads from the drive | 13.60 GB | 4.33, 2.77 GB | 9.40, 7.63 GB |
+
+The prompts continue a restored synthetic 130,048-token prefix. Its first processing is outside these numbers. Every run produced the same tokens, routes and routing weights as the width-one reference over 1,123 decode steps. A separate audit at 6 GiB also matched every FP32 logit hash. This covers five prompts on one machine.
+
+The new worker uses more RAM than the previous one. Speed depends on how much is free. In one 6 GiB run another program took memory, the worker gave up 2.2 GiB of its cache, and the rate fell to 28.6 tokens/s.
+
+At 8K, the 22-request workload below ran at 70.3 tokens/s and 7,206 MiB. The adaptive worker repeated the same day reached 62.7 and 6,918 MiB. A 6 GiB run stopped under memory pressure after 16 requests, at 57.8 tokens/s and 5,984 MiB against 60.0 for the adaptive worker on those requests.
+
+Four changes account for this. A step verifies up to eight tokens, and the rows share each weight read. Each expert is stored once more as one contiguous block, which takes 8.7 GiB of extra disk space and is optional. An expert copied to the GPU for a step trades places with a rarely used one during that copy. The draft model uses its packed format at 128K. The [results file](../artifacts/goal_loop/run-20270102-width/RESULTS.md) lists every run, including the rejected ideas and stopped runs.
+
+To provision the blocks, run `research/qwen4-35b-a3b/spec/repack.py` on the verified pair. The worker reads the original files if they are missing.
+
 ## Adaptive 8K development worker
 
 **48.70 visible decode tokens/s** on one RTX 3060 12 GiB with 31.14 GiB of system RAM. The 22 requests included 14 distinct prompts and eight repeats. The run took 56.31 seconds to decode 2,742 visible steps. Exceeding 100 tokens/s would require fewer than 27.42 seconds on this workload.
