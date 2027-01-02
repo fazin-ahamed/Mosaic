@@ -1,0 +1,38 @@
+{
+  "microcases": {
+    "exact": 9000,
+    "latch": 9000,
+    "model": 8000,
+    "cert": 8000,
+    "exactcompute": 8000,
+    "reported_upstream_matching_words": 8190976,
+    "kv": 8000
+  },
+  "header_sha256": [
+    "bb3fb1f56437da69303c03fd49dfc2f0b19d8cc36b6b06c5069930ff4d90c7e9",
+    "226b6ae0b9780925b83ab05b8cf5c8c0904d294226e58f426f529549d3bcd0fb"
+  ],
+  "tensor_types": {
+    "F32": 335,
+    "Q8_0": 233,
+    "F16": 1,
+    "BF16": 24,
+    "IQ2_XXS": 48,
+    "IQ2_XS": 40,
+    "IQ2_S": 24,
+    "IQ3_XXS": 8,
+    "Q4_K": 124,
+    "Q6_K": 70,
+    "Q2_K": 3,
+    "Q5_K": 1,
+    "IQ4_NL": 1
+  },
+  "expert_types": {
+    "IQ2_XXS": 48,
+    "IQ2_XS": 40,
+    "IQ2_S": 24,
+    "IQ3_XXS": 8,
+    "Q2_K": 3
+  },
+  "q4_0_expert_matrices": 0
+}

@@ -212,6 +212,7 @@ fn command(
     port: u16,
     ctx: u32,
     mode: &str,
+    dev: &Device,
 ) -> Result<std::process::Command> {
     let backend = override_backend()?.unwrap_or_default().resolve().label();
     let mut cmd = std::process::Command::new(server(backend));
@@ -258,7 +259,15 @@ fn command(
         ensure!(mosaic::draft_window(ctx), "Unsupported Unified window");
         let mut reserve_mib = 2048;
         if drafting {
-            mosaic::configure_draft(&mut cmd);
+            mosaic::configure_draft(
+                &mut cmd,
+                mosaic::draft_on_host(
+                    dev,
+                    dev.ram_cap(),
+                    launch_floor(ctx),
+                    mosaic::draft_bytes(ctx),
+                ),
+            );
             reserve_mib += mosaic::draft_bytes(ctx).div_ceil(1 << 20);
         }
         cmd.env("MOSAIC_PLE", "read")
@@ -336,6 +345,7 @@ pub fn worker(args: &[String]) -> Result<()> {
         args[4].parse()?,
         args[5].parse()?,
         &args[6],
+        &Device::detect().with_limit(limit),
     )?
     .stdin(Stdio::null())
     .spawn()?;
@@ -437,6 +447,7 @@ mod tests {
                 5987,
                 131072,
                 mode,
+                &Device::default(),
             )
         };
         let c = cmd(&format!("msc-{}", mosaic::BALANCED)).unwrap();

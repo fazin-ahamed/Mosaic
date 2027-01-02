@@ -5,6 +5,7 @@ use crate::{
     model::{self, Device, Model},
     native::{self, WindowsBackend},
     tools::{self, Policy, Step},
+    update::{self, Phase, Updates},
 };
 use anyhow::{Context as _, Result, ensure};
 use async_channel::Sender;
@@ -20,6 +21,7 @@ use std::{
 };
 use tokio::{runtime::Handle, task::AbortHandle};
 mod planner;
+mod updates;
 mod view;
 use planner::{Bank, Goal, Plan};
 
@@ -72,6 +74,7 @@ struct Job {
     abort: AbortHandle,
 }
 struct Studio {
+    updates: Updates,
     home: PathBuf,
     book: Book,
     rt: Handle,
@@ -134,8 +137,10 @@ pub fn launch(rt: Handle, home: PathBuf, book: Book, start: Option<PathBuf>) {
                     window_min_size: Some(size(px(720.), px(540.))),
                     titlebar: Some(TitlebarOptions {
                         title: Some("Mosaic".into()),
-                        ..Default::default()
+                        traffic_light_position: Some(point(px(13.), px(20.))),
+                        ..gpui_component::TitleBar::title_bar_options()
                     }),
+                    window_decorations: Some(WindowDecorations::Client),
                     ..Default::default()
                 },
                 move |w, cx| {
@@ -213,6 +218,7 @@ impl Studio {
             .is_ok_and(|parts| parts.iter().all(|p| p.is_file()))
             .then_some(first);
         let mut s = Self {
+            updates: Updates::default(),
             home,
             book,
             rt,
@@ -252,6 +258,7 @@ impl Studio {
             show_turns: 32,
         };
         s.refresh(cx);
+        s.schedule_updates(cx);
         cx.spawn(async move |weak, cx| {
             let mut previous = None;
             let mut refreshed = Instant::now();

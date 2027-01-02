@@ -1,5 +1,8 @@
-// Greedy, proposal-only Qwen4 DFlash2. All five layers use BF16 GEMM
-// with FP32 accumulation. Only committed target features enter the ring.
+// Greedy, proposal-only Qwen4 DFlash2. BF16 GEMM unless the packed draft
+// FFN is selected. Only committed target features enter the ring.
+#ifdef MOSAIC_DRAFT_Q8
+#include "draft_q8.cuh"
+#endif
 #include <cuda_bf16.h>
 #include <cublas_v2.h>
 #include <algorithm>
@@ -139,7 +142,12 @@ template<int N> __global__ void head(const uint32_t *w,const B *scale,const B *b
 }
 
 struct Layer {
-    B *in,*ab,*ap,*qw,*kw,*vw,*qn,*kn,*ow,*post,*mb,*mp,*gate,*up,*down;
+    B *in,*ab,*ap,*qw,*kw,*vw,*qn,*kn,*ow,*post,*mb,*mp;
+#ifdef MOSAIC_DRAFT_Q8
+    draft8::Matrix gate,up,down;
+#else
+    B *gate,*up,*down;
+#endif
 };
 struct Model {
     cublasHandle_t handle{};
@@ -169,6 +177,28 @@ struct Model {
         for(void *p:buffers) cudaFree(p);
         if(handle) cublasDestroy(handle);
     }
+#ifdef MOSAIC_DRAFT_Q8
+    draft8::Matrix activations;
+    int reserve8(draft8::Matrix &matrix,int n) {
+        REQUIRE(n%draft8::group==0);
+        TRY(buf(matrix.words,n/4));
+        TRY(buf(matrix.scales,n/draft8::group));
+        return 0;
+    }
+    int load8(draft8::Matrix &matrix,const void *src) {
+        constexpr int chunk=Batch*D*5;
+        TRY(reserve8(matrix,D*M));
+        // Share the ingest workspace before the first prompt. No second
+        // full FFN copy on the host or device, even at startup.
+        for(int i=0;i<D*M;i+=chunk) {
+            int n=std::min(chunk,D*M-i);
+            TRY(cudaMemcpy(features,static_cast<const B *>(src)+i,n*sizeof(B),cudaMemcpyHostToDevice));
+            draft8::encode(features,{matrix.words+i/4,matrix.scales+i/draft8::group},n);
+            TRY(cudaGetLastError());
+        }
+        return 0;
+    }
+#endif
     int init(const void **p,int rows) {
         REQUIRE(rows>=16 && rows<=V);
         TRY(cublasCreate(&handle));
@@ -176,17 +206,25 @@ struct Model {
         vocab=rows;
         auto copy=[&](B *&v,int n){return buf(v,n,*p++);};
         TRY(copy(fc,D*5*D)); TRY(copy(hidden,D)); TRY(copy(norm,D)); TRY(copy(edge,K*D));
+        TRY(buf(features,Batch*D*5));
+#ifdef MOSAIC_DRAFT_Q8
+        TRY(reserve8(activations,Max*M));
+#endif
         for(auto &r:l){
             TRY(copy(r.in,D)); TRY(copy(r.ab,4*D)); TRY(copy(r.ap,512*D));
             TRY(copy(r.qw,D*D)); TRY(copy(r.kw,K*D)); TRY(copy(r.vw,K*D));
             TRY(copy(r.qn,H)); TRY(copy(r.kn,H)); TRY(copy(r.ow,D*D));
             TRY(copy(r.post,D)); TRY(copy(r.mb,4*D)); TRY(copy(r.mp,512*D));
+#ifdef MOSAIC_DRAFT_Q8
+            TRY(load8(r.gate,*p++)); TRY(load8(r.up,*p++)); TRY(load8(r.down,*p++));
+#else
             TRY(copy(r.gate,D*M)); TRY(copy(r.up,D*M)); TRY(copy(r.down,M*D));
+#endif
         }
         pred=(const B*)*p++; succ=(const B*)*p++;
         TRY(buf(weight,rows*256,*p++)); TRY(copy(scale,rows*32)); TRY(copy(bias,rows*32));
         for(auto &pair:cache) for(auto &b:pair) TRY(buf(b,W*K));
-        TRY(buf(raw,Batch*D*5)); TRY(buf(features,Batch*D*5));
+        TRY(buf(raw,Batch*D*5));
         TRY(buf(x,Batch*D)); TRY(buf(z,Batch*D)); TRY(buf(a,Max*D));
         TRY(buf(q,Max*D)); TRY(buf(k,Batch*K)); TRY(buf(v,Batch*K));
         TRY(buf(att,Max*D)); TRY(buf(delta,Max*512)); TRY(buf(gate,Max*M));
@@ -249,9 +287,20 @@ struct Model {
             rms<D><<<rows,128>>>(x,r.post,z);
             TRY(mm(r.mp,z,delta,rows,512));
             conv<false><<<rows*D/256,256>>>(z,a,delta,r.mb);
+#ifdef MOSAIC_DRAFT_Q8
+            draft8::encode(a,activations,rows*D);
+            TRY(draft8::multiply(r.gate,activations,gate,rows,M,D));
+            TRY(draft8::multiply(r.up,activations,up,rows,M,D));
+#else
             TRY(mm(r.gate,a,gate,rows,M)); TRY(mm(r.up,a,up,rows,M));
+#endif
             silu<<<rows*M/256,256>>>(gate,up);
+#ifdef MOSAIC_DRAFT_Q8
+            draft8::encode(gate,activations,rows*M);
+            TRY(draft8::multiply(r.down,activations,a,rows,D,M));
+#else
             TRY(mm(r.down,gate,a,rows,D,M));
+#endif
             conv<true><<<rows*D/256,256>>>(a,x,delta,r.mb);
         }
         rms<D><<<n,128>>>(x+D,norm,h);

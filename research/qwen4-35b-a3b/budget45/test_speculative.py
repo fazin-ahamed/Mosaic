@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from speculative import speculate, repeated_draft
+from speculative import speculate, repeated_draft, VerificationWindow
 
 
 class Target:
@@ -74,15 +74,28 @@ class SpeculationTests(unittest.TestCase):
         self.assertEqual(repeated_draft([1,2,1,2],3,2),[])
         self.assertEqual(repeated_draft([1,2,3,4,5,1,2],3,0),[])
 
-    def check(self,block,width,miss,cap,eos=-1,refresh=-1,fence=-1,margins=None):
+    def test_storage_aware_width(self):
+        w=VerificationWindow()
+        for i in range(6): w.observe(4,1,0)
+        self.assertEqual(w.width(3),3)
+        for i in range(5): w.observe(4,1,20<<20)
+        self.assertEqual(w.width(3),1)
+        for i in range(6): w.observe(4,4,0)
+        self.assertEqual(w.width(3),3)
+        trials=self.check(True,3,1,129,adaptive=True)
+        self.assertIn(2,[n for _,n in trials])
+        self.assertIn(4,[n for _,n in trials[8:]])
+
+    def check(self,block,width,miss,cap,eos=-1,refresh=-1,fence=-1,margins=None,adaptive=False):
         target=Target(eos,refresh)
+        target.live_fetched=lambda: len(target.trials)*(24<<20)
         draft=Draft(miss)
         streamed=[]
         def emit(committed):
             streamed.extend(committed)
             self.assertEqual(target.committed, draft.history)
             self.assertEqual(len(streamed),len(target.committed))
-        args=SimpleNamespace(draft=draft,block_verify=block,speculate=width,
+        args=SimpleNamespace(draft=draft,block_verify=block,speculate=width,adaptive_width=adaptive,
                              hash_logits=True,answer_mode=fence>0,draft_vocab=65536,emit=emit)
         if margins is not None:
             draft.margins=margins

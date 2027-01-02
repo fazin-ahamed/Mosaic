@@ -315,8 +315,30 @@ pub fn digest_file(file: &mut File, mut progress: impl FnMut(u64) -> Result<()>)
     let mut buf = vec![0; 1024 * 1024];
     let mut chunks = 0;
     let large = file.metadata()?.len() >= GIB;
+    #[cfg(target_os = "linux")]
+    let mut pressure = large.then(crate::mosaic::Pressure::read);
     loop {
         if chunks % 64 == 0 {
+            // This runs before the worker supervisor starts. Pause the
+            // next read burst when Linux is reclaiming desktop pages.
+            #[cfg(target_os = "linux")]
+            if let Some(prev) = &mut pressure {
+                let start = std::time::Instant::now();
+                loop {
+                    let sample = crate::mosaic::Pressure::read();
+                    let stalled = sample.stalled_since(*prev);
+                    *prev = sample;
+                    if !stalled {
+                        break;
+                    }
+                    progress(0)?;
+                    ensure!(
+                        start.elapsed().as_secs() < 60,
+                        "Memory pressure is still high. Retry verification when it settles."
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+            }
             // Pace large sequential reads before the hard thermal stop.
             if large && let Some(delay) = storage_pause() {
                 // Some drives idle above the early threshold. Let each
@@ -407,7 +429,7 @@ pub fn inspect_with_status(path: &Path, progress: impl Fn(&str) -> Result<()>) -
         let percent = n * 100 / total;
         if previous == n {
             progress(&format!(
-                "Verified {percent}% · Waiting for the drive to cool"
+                "Verified {percent}% · Waiting for memory or storage to settle"
             ))?;
             last_percent = None;
         } else if last_percent != Some(percent) {

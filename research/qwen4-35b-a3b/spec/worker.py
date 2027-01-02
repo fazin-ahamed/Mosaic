@@ -14,7 +14,8 @@ from types import SimpleNamespace
 
 import numpy as np
 from template import render
-from placement import balance_host, file_allowance, pinned_limit, placement
+from placement import (balance_host, file_allowance, memory_pressure, pinned_limit,
+                       placement, pressure_sampler, short_cache_limit, yield_to_desktop)
 import session
 from live import OUT, HERE, SHIP, F, layout, ptr, monitor, tokenize, cool
 from speculative import Draft
@@ -42,6 +43,11 @@ BALANCE = SHARED and os.getenv("MOSAIC_BALANCE_HOST",COMBINED)=="1"
 DRAFT_TOP = SHARED and os.getenv("MOSAIC_DRAFT_TOP",COMBINED)=="1"
 SHORTLIST = DATA/"run-20270101-overlap/overlap-top1/draft.so"
 SHORTLIST_HASH = "04d4150090167e49fbb468adf1ad23e38ac2eef03b62a77df8de886a7a4edbd5"
+PACKED_DRAFT = os.getenv("MOSAIC_PACKED_DRAFT")=="1"
+AUTO_CACHE = os.getenv("MOSAIC_AUTO_CACHE")=="1"
+AUTO_WIDTH = os.getenv("MOSAIC_AUTO_WIDTH")=="1"
+PACKED_LIBRARY = DATA/"run-20270102-cache-lab/q8build/draft.so"
+PACKED_HASH = "80d3cbe7af1056b5a81e20e17314e083e242c7096177ca949500dae793a555bd"
 PIPELINE = SHARED or os.getenv("MOSAIC_VERIFIER")=="1"
 if PAGED:
     WINDOW = int(os.environ["MOSAIC_PAGED"])
@@ -96,6 +102,14 @@ def observe(stop,cap):
         os._exit(4)
 
 
+def draft_library():
+    if PACKED_DRAFT:
+        return PACKED_LIBRARY, PACKED_HASH
+    if DRAFT_TOP:
+        return SHORTLIST, SHORTLIST_HASH
+    return None, None
+
+
 def verify():
     raw=(BUILD/"build.json").read_bytes()
     require(hashlib.sha256(raw).hexdigest()==BUILD_HASH,"Unexpected speculative build")
@@ -103,12 +117,14 @@ def verify():
     cap=int(float(os.environ["H2_GPU_ENVELOPE_GIB"])*1024)
     require(cap==8192 or (PAGED and cap==6144),"Unsupported worker GPU envelope")
     plan["gpu_cap_mib"]=cap
-    if DRAFT_TOP:
-        plan["hashes"]["draft.so"]=SHORTLIST_HASH
+    library,library_hash=draft_library()
+    if library:
+        plan["hashes"]["draft.so"]=library_hash
+    plan["packed_draft"]=PACKED_DRAFT
     for name,digest in plan["hashes"].items():
         path=(BUILD/"work" if name=="live.so" else DF)/name
-        if DRAFT_TOP and name=="draft.so":
-            path=SHORTLIST
+        if library and name=="draft.so":
+            path=library
         if PAGED and name=="libggml-cuda.so.1":
             gpu_build = DATA/"run-20270101-native/gpu1/work" if SHARED else "gpu2/work"
             path=(BUILD.parent/gpu_build if PIPELINE else DATA/"run-20270101-spec128/gpu/work")/name
@@ -143,19 +159,31 @@ def size_cache(plan):
              for line in Path("/proc/meminfo").read_text().splitlines() if line.endswith("kB")}
         high=min(high,(mem["MemAvailable"]-(10<<30))*4//5)
         free=mem["MemFree"]
-        pressure=next((float(line.split()[1].split("=")[1])
-                       for line in Path("/proc/pressure/memory").read_text().splitlines()
-                       if line.startswith("full ")),100.)
+        pressure=memory_pressure()
         extra=file_allowance(mem,cap,pressure)
         limit=pinned_limit(free,plan["overhead"],CACHE_LIMIT) if SHARED else CACHE_LIMIT
-        plan.update(placement(plan["base"],WINDOW,high,plan["overhead"],free+extra,gpu_free,cap,limit),
+        reclaim=0
+        if WINDOW==8192 and os.getenv("MOSAIC_STUDIO_SESSION")=="1":
+            if AUTO_CACHE and free>=2304<<20 and mem["MemAvailable"]>=15<<30:
+                # Only the short worker can trade part of its file allowance
+                # for pinned pages. Keep at least 1 GiB immediately free,
+                # and the separate 10 GiB available-memory reserve.
+                reclaim=min(512<<20,extra)
+                limit=CACHE_LIMIT
+            limit=short_cache_limit(free+reclaim,limit)
+        prior=session.residency_prior() if AUTO_CACHE and pressure<=.1 else None
+        plan.update(placement(plan["base"],WINDOW,high,plan["overhead"],free+extra,gpu_free,cap,limit,prior),
+                    adaptive_cache=prior is not None,adaptive_width=AUTO_WIDTH,cache_reclaim=reclaim,
                     pinned_limit=limit,continuation=CONTINUATION,
                     expert_prefetch=bool(PREFETCH),parallel_verification=PIPELINE,
                     direct_index=PIPELINE and os.getenv("MOSAIC_DIRECT_INDEX")=="1",
                     free_before=free,file_allowance=extra,gpu_free_mib=gpu_free,host_limit=high)
         plan["balance_host"]=BALANCE
-        if BALANCE:
+        if BALANCE and prior is None:
             plan.update(balance_host(plan,session.residency_prior()))
+        if AUTO_CACHE:
+            print("Mosaic expert cache · GPU",plan["device"]>>20,"MiB · RAM",plan["host"]>>20,
+                  "MiB · moved to RAM",plan.get("moved_to_host",0)>>20,"MiB",flush=True)
         plan["resident"]=all(g+r==256 for g,r in zip(plan["slots"],plan["ram"]))
         if HISTORY_MIB:
             require(0<HISTORY_MIB<=1024 and not PREFETCH,"Use 1-1024 MiB without prediction")
@@ -182,7 +210,13 @@ def opened(use_draft,archive=False):
             w.start()
             stack.callback(w.join)
         stack.callback(stop.set)
-        cool()
+        pressure=pressure_sampler() if PAGED and os.getenv("MOSAIC_STUDIO_SESSION")=="1" else None
+        def pace_reads(trigger=80000,target=79000):
+            cool(trigger,target)
+            if pressure and (paused:=yield_to_desktop(pressure)):
+                print("Memory pressure pause (s)",paused,flush=True)
+
+        pace_reads()
         size_cache(plan)
         lib=ct.CDLL(str(BUILD/"work/live.so"))
         if PREFETCH is not None:
@@ -208,7 +242,9 @@ def opened(use_draft,archive=False):
         off=layout()
         require(lib.live_open(os.fsencode(SHIP),ptr(off),WINDOW)==0,"load target")
         stack.callback(lib.live_close)
-        draft=Draft(65536,map_predecessors=True,library=SHORTLIST if DRAFT_TOP else None) if use_draft else None
+        if pressure and use_draft:
+            pace_reads(82000,81000)
+        draft=Draft(65536,map_predecessors=True,library=draft_library()[0]) if use_draft else None
         if draft: stack.callback(draft.close)
         if archive:
             doc=session.document(lib)
@@ -222,7 +258,11 @@ def opened(use_draft,archive=False):
                 require(lib.live_fork(session.PREFIX,int(text==0))==0,"prefix fork")
             else:
                 name,tok="chat",tokenize(lib,text)
-            if not 2<=limit<=1024 or not 1<len(tok)<=WINDOW-limit:
+            if emit is not None:
+                # Chat sends a maximum, not a reservation. Preserve the
+                # prompt and use whatever remains of the configured window.
+                limit=min(limit,WINDOW-len(tok))
+            if not 2<=limit<=min(WINDOW//2,8192) or not 1<len(tok)<=WINDOW-limit:
                 raise ValueError(f"Input or output exceeds the {WINDOW//1024}K window")
             spec=mode!="serial"
             hashing=mode!="timed"
@@ -233,11 +273,12 @@ def opened(use_draft,archive=False):
             lib.live_retile(retile if spec else 0)
             args=SimpleNamespace(mode="suite" if archive else "generate",capacity=plan["slots"],draft=draft if spec else None,
                                  speculate=3 if spec else 0,hash_logits=hashing,answer_mode=None,
-                                 block_verify=True,copy_min=8,draft_margin=margin,emit=emit)
+                                 block_verify=True,copy_min=8,draft_margin=margin,emit=emit,
+                                 adaptive_width=AUTO_WIDTH and PAGED)
             if PAGED:
                 # Restoring a long prefix may already have heated the drive.
                 # Check before reading the initial expert bank.
-                cool(82000,81000)
+                pace_reads(82000,81000)
                 start=lib.live_fetched()
                 if HISTORY_MIB: history_start=lib.live_history_bytes()
                 # Decode can sustain NVMe reads for longer than prefill does.
@@ -249,7 +290,7 @@ def opened(use_draft,archive=False):
                     if emit:
                         emit(block)
                     if time.monotonic()-checked>=.5:
-                        cool(84000,83000)
+                        pace_reads(84000,83000)
                         checked=time.monotonic()
                 args.emit=deliver
             if TELEMETRY:
@@ -322,6 +363,7 @@ if __name__=="__main__":
     b.add_argument("--continuation",action=argparse.BooleanOptionalAction,default=CONTINUATION)
     b.add_argument("--balance-host",action=argparse.BooleanOptionalAction,default=BALANCE)
     b.add_argument("--draft-top",action=argparse.BooleanOptionalAction,default=DRAFT_TOP)
+    b.add_argument("--packed-draft",action=argparse.BooleanOptionalAction,default=PACKED_DRAFT)
     b.add_argument("--count",type=int,default=22,choices=range(1,23))
     b.add_argument("--modes",nargs="+",choices=["serial","audit","timed"],default=["serial","audit","timed"])
     b.add_argument("--margin",type=float,default=.15)
@@ -331,6 +373,7 @@ if __name__=="__main__":
     server.add_argument("parent",type=int)
     server.add_argument("port",type=int)
     opts=p.parse_args()
+    min_cache=512 if WINDOW==8192 else 768
     if opts.action=="bench":
         TELEMETRY=PAGED
         if opts.trace_gpu:
@@ -339,7 +382,7 @@ if __name__=="__main__":
             os.environ["MSC_TRACE"]=str(OUT/"kernels.log")
             profiler=ct.CDLL(str(DATA/"run-20261230-expert8200/tools/profile.so"))
         if opts.cache_mib is not None:
-            require(PAGED and opts.cache_mib>=768,"Expected at least 768 MiB for a paged benchmark")
+            require(PAGED and opts.cache_mib>=min_cache,f"Expected at least {min_cache} MiB for a paged benchmark")
             CACHE_LIMIT=opts.cache_mib<<20
         if opts.recycle is not None:
             require(PAGED and not PIPELINE,"Use the original paged profile for spill recycling")
@@ -355,16 +398,17 @@ if __name__=="__main__":
             PREFETCH=opts.prefetch
         require(not opts.continuation or SHARED,"Continuation requires the shared worker")
         CONTINUATION=opts.continuation
-        require(not opts.balance_host or SHARED,"Balancing requires the shared worker")
+        require(not opts.balance_host or PAGED,"Balancing requires the paged expert cache")
         BALANCE=opts.balance_host
         require(not opts.draft_top or SHARED,"CUDA shortlist requires the shared worker")
         DRAFT_TOP=opts.draft_top
+        PACKED_DRAFT=opts.packed_draft
         bench(opts)
     else:
         from serve import serve
         if PAGED and "MOSAIC_HOST_CACHE_MIB" in os.environ:
             mib=int(os.environ["MOSAIC_HOST_CACHE_MIB"])
-            require(mib>=768,"Expected at least 768 MiB for the paged host cache")
+            require(mib>=min_cache,f"Expected at least {min_cache} MiB for the paged host cache")
             CACHE_LIMIT=mib<<20
         with opened(True) as (complete,visible):
             complete(render([dict(role="user",content="Reply with just the number. What is 6 + 3?")]),8)

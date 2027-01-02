@@ -423,7 +423,10 @@ impl Studio {
             Goal::Speed => "Prefer GPU placement",
             Goal::Desktop if m.unified => "6 GiB GPU budget · More disk reads",
             Goal::Desktop => "Leave more VRAM free",
-            Goal::DFlash if paged => "Greedy chat · Auto cache",
+            Goal::DFlash if paged => "CUDA verifier · Adaptive expert cache",
+            Goal::DFlash if self.plan(i).slots == crate::mosaic::DFLASH => {
+                "CUDA verifier · Resident experts"
+            }
             Goal::DFlash => "Experimental · Greedy chat",
         };
         let engine = if drafting {
@@ -521,7 +524,7 @@ impl Studio {
             .child(p.divider())
             .when(m.unified && self.goal == Goal::Desktop, |d| d.child(txt("Experts load from disk on demand. This frees RAM for other apps and can slow down replies.",13.,p.sub).line_height(px(20.)).px_4().py_3()).child(p.divider()))
             .when(!m.unified, |d| d.child(txt("This model uses standard GGUF decoding. The bundled DFlash2 draft needs Qwen4 35B A3B Unified.",13.,p.sub).line_height(px(20.)).px_4().py_3()).child(p.divider()))
-            .when(paged, |d|d.child(txt("Mosaic keeps all experts loaded when memory allows. If the chat header says “Disk reads”, some weights are loaded on demand and replies can be slower.",13.,p.sub).line_height(px(20.)).px_4().pt_3()))
+            .when(paged, |d|d.child(txt("Mosaic uses spare RAM to cache experts and free up GPU memory. Your RAM limit still applies. “Disk reads” means some weights load on demand, which can slow replies.",13.,p.sub).line_height(px(20.)).px_4().pt_3()))
             .when(drafting, |d| d.child(txt("The model checks up to three draft tokens at a time. Answers can differ from Balanced. Tools use this same model session.",13.,p.sub).line_height(px(20.)).px_4().py_3()).child(p.divider()))
             .child(
                 click("advanced", p.hover, cx, |s, _, _| {

@@ -2,6 +2,7 @@ use super::*;
 mod chat;
 mod map;
 mod setup;
+mod updates;
 
 fn model_name(m: &Model) -> String {
     if m.unified {
@@ -605,7 +606,12 @@ impl Studio {
             Page::Tools(i) => Some(("Chat", Page::Chat(i))),
             _ => None,
         };
-        let mut trail = row().flex_1().pl_2().gap_2().child(ico(icon, 16., p.muted));
+        let mut trail = row()
+            .flex_1()
+            .overflow_hidden()
+            .pl_2()
+            .gap_2()
+            .child(ico(icon, 16., p.link));
         if let Some((label, dest)) = parent
             && width > 860.
         {
@@ -628,7 +634,8 @@ impl Studio {
         }
         trail = trail.child(
             txt(title, 13., p.fg)
-                .font_weight(FontWeight::MEDIUM)
+                .min_w_0()
+                .font_weight(FontWeight::SEMIBOLD)
                 .truncate(),
         );
         let gpu = self.device.vram > 0;
@@ -663,77 +670,87 @@ impl Studio {
         };
         let fraction = (used as f32 / total.max(1) as f32).min(1.);
         let mut device = click("device", p.hover, cx, |s, w, cx| s.go(Page::Device, w, cx))
-            .h(px(36.))
-            .px(px(11.))
-            .gap(px(11.))
-            .rounded(px(11.))
-            .bg(p.base)
+            .flex_none()
+            .h(px(34.))
+            .px(px(10.))
+            .gap(px(8.))
+            .rounded(px(10.))
+            .bg(p.card)
             .border_1()
             .border_color(p.line)
-            .child(
+            .child(ico(
+                if gpu { "nvidia" } else { "cpu" },
+                17.,
+                if gpu {
+                    color(if p.light { 0x548405 } else { 0x9acb4c })
+                } else {
+                    p.link
+                },
+            ))
+            .when(width > 730., |d| {
+                d.child(bold(name, 12.5, p.fg).max_w(px(140.)).truncate())
+            });
+        if width > 875. && total > 0 {
+            let mut meter = row()
+                .gap(px(2.))
+                .pl(px(9.))
+                .border_l_1()
+                .border_color(p.edge);
+            for n in 0..12 {
+                let c = if (n as f32) < fraction * 12. {
+                    if used > total {
+                        p.warn
+                    } else if n < 8 {
+                        p.mark()
+                    } else {
+                        p.link
+                    }
+                } else {
+                    p.edge
+                };
+                meter = meter.child(div().w(px(3.)).h(px(12.)).rounded(px(1.)).bg(c));
+            }
+            device = device.child(meter).child(
                 row()
-                    .gap_2()
-                    .child(ico(if gpu { "nvidia" } else { "cpu" }, 18., p.fg))
-                    .child(
-                        txt(name, 13., p.fg)
-                            .font_weight(FontWeight::MEDIUM)
-                            .max_w(px(155.))
-                            .truncate(),
-                    ),
-            );
-        if width > 800. && total > 0 {
-            device = device.child(
-                row()
-                    .pl(px(11.))
-                    .gap(px(5.))
-                    .border_l_1()
-                    .border_color(p.line)
-                    .child(
-                        div()
-                            .w(px(44.))
-                            .h(px(6.))
-                            .mr(px(4.))
-                            .rounded_full()
-                            .bg(p.hover)
-                            .child(
-                                div()
-                                    .h_full()
-                                    .rounded_full()
-                                    .w(relative(fraction))
-                                    .bg(if used > total { p.warn } else { p.mark() }),
-                            ),
-                    )
-                    .child(
-                        txt(
-                            format!("{:.1}", used as f64 / GIB as f64),
-                            13.,
-                            if used > total { p.warn } else { p.fg },
-                        )
-                        .font_weight(FontWeight::MEDIUM),
-                    )
-                    .when(width > 1100., |r| {
-                        r.child(txt(
-                            format!("/ {:.1} GiB", total as f64 / GIB as f64),
-                            13.,
-                            p.muted,
-                        ))
-                    }),
+                    .gap(px(4.))
+                    .child(bold(
+                        format!("{:.1}", used as f64 / GIB as f64),
+                        12.5,
+                        if used > total { p.warn } else { p.fg },
+                    ))
+                    .child(txt(
+                        if width > 1040. {
+                            format!("/ {:.1} GiB", total as f64 / GIB as f64)
+                        } else {
+                            "GiB".into()
+                        },
+                        12.5,
+                        p.sub,
+                    )),
             );
         }
+        let update_label = match self.updates.phase {
+            Phase::Available => Some("Update available".to_owned()),
+            Phase::Downloading(n) => Some(format!("{}%", n)),
+            Phase::Ready(_) => Some("Update ready".to_owned()),
+            Phase::Installing => Some("Verifying…".to_owned()),
+            Phase::Installed => Some("Restart to finish".to_owned()),
+            _ => None,
+        };
         row()
-            .flex_none()
-            .h(px(52.))
-            .pr(px(10.))
-            .gap(px(6.))
+            .flex_1().h_full().pr(px(10.)).gap(px(6.))
             .child(
                 row()
-                    .w(px(if slim { 154. } else { 232. }))
+                    .w(px(if slim { 92. } else { 232. }))
                     .flex_none()
-                    .pl(px(18.))
+                    .pl(px(if slim {12.} else {16.}))
                     .pr_2()
-                    .gap(px(9.))
-                    .child(logo(5.25))
-                    .child(bold("Mosaic", 17., p.fg))
+                    .gap(px(8.))
+                    .child(logo(5.1))
+                    .when(!slim, |d|d.child(bold("Mosaic",17.,p.fg).font_family("Inter Display"))
+                        .child(click("version",p.hover,cx,|s,_,cx|s.open_updates(cx))
+                        .h(px(22.)).px(px(6.)).rounded(px(6.)).border_1().border_color(p.line).bg(p.card)
+                        .child(bold(format!("v{}",update::VERSION),11.,p.sub))))
                     .child(spacer())
                     .child(p.icon("fold", "panel-left", cx, move |s, w, _| {
                         if w.viewport_size().width <= px(1000.) {
@@ -747,25 +764,32 @@ impl Studio {
             )
             .child(
                 row()
-                    .gap(px(1.))
+                    .flex_none().gap_0().rounded(px(10.)).bg(p.card)
+                    .border_1().border_color(p.line)
                     .child(
                         p.icon("back", "arrow-left", cx, |s, w, cx| s.history(true, w, cx))
-                            .opacity(if self.history.is_empty() { 0.35 } else { 1. }),
+                            .size(px(31.)).opacity(if self.history.is_empty() { 0.35 } else { 1. }),
                     )
                     .child(
                         p.icon("forward", "arrow-right", cx, |s, w, cx| {
                             s.history(false, w, cx)
                         })
-                        .opacity(if self.forward.is_empty() { 0.35 } else { 1. }),
+                        .size(px(31.)).opacity(if self.forward.is_empty() { 0.35 } else { 1. }),
                     ),
             )
             .child(trail)
+            .when_some(update_label, |d, label| d.child(
+                click("release",p.hover,cx,|s,_,_|s.updates.show())
+                    .flex_none().h(px(34.)).px(px(10.)).bg(p.pick).gap(px(6.))
+                    .border_1().border_color(p.link.opacity(0.24))
+                    .child(ico("download",16.,p.link))
+                    .when(width>800.,|d|d.child(bold(label,12.5,p.link)))))
             .when_some(self.engine.as_ref().filter(|e| !e.stopped()), |d, e| {
                 let action = if e.config.is_some() { "Unload" } else { "Disconnect" };
                 d.child(p.btn("header-unload", "x", action, false, cx, Studio::unload)
-                    .flex_none().h(px(36.)))
+                    .flex_none().h(px(34.)).px(px(10.)))
             })
-            .child(device.child(ico("chevrons-up-down", 14., p.muted)))
+            .child(device.child(ico("chevron-down", 14., p.muted)))
             .when(matches!(self.page, Page::Chat(i) if slim || !self.book.threads[i].turns.is_empty()), |d| {
                 d.child(p.icon("new-thread", "square-pen", cx, |s, w, cx| {
                     if let Page::Chat(_) = s.page {
@@ -1232,6 +1256,7 @@ impl Studio {
         let mut d = col()
             .gap_4()
             .child(p.title("Preferences", "Choose how Mosaic runs on this computer."))
+            .child(self.update_preferences(p, cx))
             .child(
                 p.card()
                     .child(
@@ -1617,7 +1642,7 @@ impl Render for Studio {
         } else {
             page.with_animation(
                 ("view", self.transition as usize),
-                Animation::new(Duration::from_millis(360)),
+                Animation::new(Duration::from_millis(240)),
                 move |d, t| {
                     let f = (1. - t).powi(4);
                     d.opacity(1. - f)
@@ -1851,6 +1876,12 @@ impl Render for Studio {
             .capture_key_down(cx.listener(|s, e: &KeyDownEvent, w, cx| {
                 let k = &e.keystroke;
                 if k.key == "escape" {
+                    if s.updates.visible {
+                        s.updates.visible = false;
+                        cx.notify();
+                        cx.stop_propagation();
+                        return;
+                    }
                     s.menu = Menu::None;
                     s.notice.clear();
                     if w.viewport_size().width < px(890.) {
@@ -1863,7 +1894,24 @@ impl Render for Studio {
                     cx.stop_propagation()
                 }
             }))
-            .child(self.head(p, slim, width, cx))
+            .relative()
+            .child(
+                gpui_component::TitleBar::new()
+                    .h(px(56.))
+                    .pl(px(if cfg!(target_os = "macos") { 82. } else { 0. }))
+                    .bg(if p.light {
+                        gradient(0xf2f6ff, 0xf9fafc)
+                    } else {
+                        gradient(0x131926, 0x101116)
+                    })
+                    .border_color(p.line)
+                    .child(self.head(
+                        p,
+                        slim,
+                        width - if cfg!(target_os = "macos") { 82. } else { 118. },
+                        cx,
+                    )),
+            )
             .child(
                 row()
                     .flex_1()
@@ -1904,5 +1952,6 @@ impl Render for Studio {
                     }),
             )
             .child(status)
+            .when(self.updates.visible, |d| d.child(self.update_panel(p, cx)))
     }
 }

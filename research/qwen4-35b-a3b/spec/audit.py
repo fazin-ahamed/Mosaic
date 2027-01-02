@@ -20,9 +20,14 @@ def read_worker(folder):
     peak=max(json.loads(line)[1] for line in (folder/"device.jsonl").read_text().splitlines())
     cap=json.loads((folder/"admission.json").read_bytes())["gpu_budget_bytes"]//(1<<20)
     check(cap in (6144,8192) and 0<peak<=cap,"missing GPU measurements or budget exceeded")
-    return dict(peak_gib=status["cgroup_memory_peak_gib"],vram_mib=peak,
+    result=dict(peak_gib=status["cgroup_memory_peak_gib"],vram_mib=peak,
                 swap_bytes=status["cgroup_swap_peak_bytes"],worker_s=status["wall_s"],
                 min_available_gib=status["min_mem_available_gib"])
+    if (folder/"storage.json").is_file():
+        plan=json.loads((folder/"storage.json").read_bytes())
+        result.update(cache_bytes=plan["host"],device_cache_bytes=plan["device"],
+                      packed_draft=plan.get("packed_draft",False))
+    return result
 
 
 def read(folder):
@@ -77,6 +82,12 @@ def report(batches):
         if mode!="serial":
             for k in ("cycles","accepted","proposed","rollback_rows","draft_s","target_rows","corrections"):
                 summary[k]=sum(row["speculation"][k] for row in rows)
+            if all("width_cuts" in row["speculation"] for row in rows):
+                summary["width_cuts"]=sum(row["speculation"]["width_cuts"] for row in rows)
+            if all("prediction" in row for row in rows):
+                summary["decode_fill_s"]=sum(row["prediction"]["wait_ns"] for row in rows)/1e9
+                summary["decode_missed_bytes"]=sum(row["prediction"]["missed_bytes"] for row in rows)
+                summary["request_reads"]=sum(row["request_reads"] for row in rows)
         result[mode]=summary
     return result
 
@@ -84,12 +95,22 @@ def report(batches):
 if __name__=="__main__":
     batches={}
     workers={}
+    plans={}
     for tag in sys.argv[1:]:
         folder=(DEST.parent/tag).resolve()
         check(folder.parent==DEST.parent,"wrong experiment folder")
         data,workers[tag]=read(folder)
         check(not batches.keys() & data.keys(),"duplicate measurement mode")
+        if (folder/"storage.json").is_file():
+            plan=json.loads((folder/"storage.json").read_bytes())
+            for mode in data:
+                plans[mode]=plan
         batches.update(data)
+    if any(p.get("packed_draft") for p in plans.values()):
+        for key in ("window","hashes","slots","ram","host","packed_draft","parallel_verification",
+                    "expert_prefetch","continuation","direct_index","history","adaptive_width","adaptive_cache"):
+            check("audit" in plans and "timed" in plans and
+                  plans["audit"].get(key)==plans["timed"].get(key), "unmatched packed run: "+key)
     summary=report(batches)
     print(summary)
     (DEST/"audit.json").write_text(json.dumps(dict(workers=workers,results=summary),indent=2)+"\n")

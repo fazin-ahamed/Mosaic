@@ -78,7 +78,12 @@ pub async fn smoke_draft(engine: Engine) -> Result<()> {
         let c = &cases[5];
         let (input, r, seconds) = sample(&engine, &c.prompt, c.limit).await?;
         let t = &r["timings"];
-        let (proposed, accepted) = draft_counts(t)?;
+        let (proposed, accepted) = if r["speculation"].is_object() {
+            let native: [String;14] = serde_json::from_str(include_str!("../benchmarks/dflash.json"))?;
+            ensure!(c.matches(&input,&r,&native[5])?, "Draft output differs from native width one");
+            draft_counts(&json!({"draft_n":r["speculation"]["proposed"],
+                "draft_n_accepted":r["speculation"]["accepted"],"predicted_n":t["predicted_n"]}))?
+        } else { draft_counts(t)? };
         ensure!(
             accepted > 0
                 && r["truncated"] == false
@@ -86,7 +91,7 @@ pub async fn smoke_draft(engine: Engine) -> Result<()> {
                 && r["content"]
                     .as_str()
                     .unwrap_or("")
-                    .trim_end()
+                    .trim_end_matches(|c: char| c.is_whitespace() || c=='*')
                     .ends_with("38"),
             "DFlash2 verification probe failed: {proposed} proposed, {accepted} accepted"
         );
@@ -102,6 +107,7 @@ pub async fn smoke_draft(engine: Engine) -> Result<()> {
         ensure!(crate::tools::run(None, &mut step).await? == "391", "Incorrect tool arguments");
         Ok(
             json!({"proposed":proposed,"accepted":accepted,"timings":t,"request_s":seconds,"same_session_calculator":true,
+            "tool_decode_tok_s":stats.decode_tps,"tool_elapsed_ms":stats.elapsed_ms,
             "matches_balanced":c.matches(&input, &r, &c.output_hash)?}),
         )
     }

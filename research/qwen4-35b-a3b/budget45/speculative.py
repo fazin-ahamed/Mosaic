@@ -150,6 +150,28 @@ def repeated_draft(tokens,k,minimum):
             return tokens[end:end+k]
     return []
 
+class VerificationWindow:
+    """Back off on rejected suffixes only when they are expensive to fetch."""
+    def __init__(self):
+        self.waste=self.mib=0.
+        self.blocks=0
+
+    def observe(self,rows,kept,missed):
+        # Use only completed blocks. A correction counts as a committed
+        # target row. The fill counter covers the whole trial, not just hits.
+        self.blocks+=1
+        self.waste=.75*self.waste+.25*(rows-kept)/rows
+        self.mib=.75*self.mib+.25*missed/(kept*(1<<20))
+
+    def width(self,k):
+        # Periodically try full width so a shift to easier text can recover.
+        if self.blocks<4 or self.blocks%8==0 or self.mib<6:
+            return k
+        if self.waste>.53: return min(k,1)
+        if self.waste>.35: return min(k,2)
+        return k
+
+
 def speculate(lib,args,tokens,ids,w,lev,stats,gaps,digests,decode,digest):
     """Consume the last target ID and commit only the matching prefix plus one target decision."""
     draft=args.draft
@@ -174,6 +196,10 @@ def speculate(lib,args,tokens,ids,w,lev,stats,gaps,digests,decode,digest):
         spans.observe(tokens)
         info.update(span_cycles=0,span_proposed=0,span_accepted=0)
     fence=None
+    window=VerificationWindow() if batch and getattr(args,'adaptive_width',False) else None
+    if window:
+        fetched=lib.live_fetched()
+        info["width_cuts"]=0
     last=time.monotonic()
     while len(tokens)<=len(ids) and not lib.live_eog(tokens[-1]) and fence is None:
         k=min(args.speculate,len(ids)-len(tokens))
@@ -187,7 +213,12 @@ def speculate(lib,args,tokens,ids,w,lev,stats,gaps,digests,decode,digest):
         span_start=0 if offers and spans is not None else None
         copied=bool(offers)
         if copied: info['copy_cycles']=info.get('copy_cycles',0)+1
-        elif k: offers=draft.propose(tokens[-1],k)
+        elif k:
+            if window:
+                width=window.width(k)
+                info["width_cuts"]+=k-width
+                k=width
+            offers=draft.propose(tokens[-1],k)
         if margin and not copied:
             # The target always decides the next token, even at a cut.
             # Keep at least one proposal to stay on the batched path.
@@ -261,6 +292,10 @@ def speculate(lib,args,tokens,ids,w,lev,stats,gaps,digests,decode,digest):
             info['replayed']+=replayed
             info['forwards']+=int(replayed>0)
             info['target_rows']+=replayed
+            if window:
+                after=lib.live_fetched()
+                window.observe(k+1,used,after-fetched)
+                fetched=after
         steps=len(tokens)-1
         if draft.rows-start_rows!=steps or lib.live_position()-start_pos!=steps:
             raise RuntimeError('committed draft/target positions diverged')

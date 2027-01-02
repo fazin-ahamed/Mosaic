@@ -41,9 +41,12 @@ def watch_files(stop, files):
 def cool(trigger=80000,target=79000):
     if int((SENSOR/'temp2_input').read_text())>=trigger:
         start=time.monotonic()
+        studio=os.getenv('MOSAIC_STUDIO_SESSION')=='1'
         print('Waiting for NVMe Sensor 1 to fall below',target//1000,'C')
         while int((SENSOR/'temp2_input').read_text())>=target:
-            time.sleep(2)
+            if studio and (OUT.parent.parent/'skip-early-cooling').is_file():
+                break
+            time.sleep(.25 if studio else 2)
         print('Cooling time (s)', round(time.monotonic()-start,2))
 
 def ptr(a):

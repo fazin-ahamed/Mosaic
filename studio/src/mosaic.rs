@@ -47,14 +47,24 @@ pub fn verify_draft(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn configure_draft(cmd: &mut std::process::Command) {
+// Only the proposer can change placement here. Leave unified-memory and
+// unreported devices on their existing backend policy. Budget the entire
+// draft on the host even though only the first two layers move.
+pub fn draft_on_host(dev: &Device, host_budget: u64, base: u64, draft: u64) -> bool {
+    dev.vram > 0
+        && dev.gpu_free > 0
+        && dev.gpu_free < 10 * GIB
+        && host_budget >= base + draft + 512 * MIB
+}
+
+pub fn configure_draft(cmd: &mut std::process::Command, split: bool) {
     cmd.arg("--spec-draft-model").arg(draft_path()).args([
         "--spec-type",
         "draft-dflash2",
         "--spec-draft-n-max",
         "3",
         "--spec-draft-ngl",
-        "99",
+        if split { "3" } else { "99" },
         "--temp",
         "0",
     ]);
@@ -342,9 +352,12 @@ impl Pressure {
         idle.as_secs() >= 15 * 60 || (idle.as_secs() >= 5 && self.busy(prev.unwrap_or(self)))
     }
     pub fn busy(self, prev: Self) -> bool {
-        self.available < 11 * GIB
-            || self.full >= 0.5
-            || self.swap_pages.saturating_sub(prev.swap_pages) >= 2048
+        self.available < 11 * GIB || self.stalled_since(prev)
+    }
+    // Streaming a checksum needs only a small buffer. A small machine
+    // can still verify files when the desktop is making steady progress.
+    pub fn stalled_since(self, prev: Self) -> bool {
+        self.full >= 0.5 || self.swap_pages.saturating_sub(prev.swap_pages) >= 2048
     }
 }
 
@@ -395,7 +408,7 @@ fn verify(dir: &Path) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-pub fn configure(cmd: &mut Command, ring: Ring) {
+pub fn configure(cmd: &mut Command, ring: Ring, split_draft: bool) {
     // Keep inherited tuning flags from silently changing this profile.
     for (key, _) in std::env::vars_os() {
         if key.to_str().is_some_and(|k| {
@@ -431,7 +444,7 @@ pub fn configure(cmd: &mut Command, ring: Ring) {
         .env("MOSAIC_KV", "edges");
     if file_backed(ring.slots) {
         if ring.slots == BUNDLED {
-            configure_draft(cmd);
+            configure_draft(cmd, split_draft);
         }
         cmd.args([
             "--alias",
@@ -517,6 +530,14 @@ mod tests {
             ..Pressure::default()
         };
         let sleep = |p: Pressure, secs| p.should_sleep(Some(ok), Duration::from_secs(secs));
+        assert!(!Pressure::default().stalled_since(ok));
+        assert!(Pressure { full: 0.5, ..ok }.stalled_since(ok));
+        let swapped = Pressure {
+            swap_pages: 2048,
+            ..ok
+        };
+        assert!(swapped.stalled_since(ok));
+        assert!(!swapped.stalled_since(swapped));
         assert!(!sleep(ok, 899));
         assert!(sleep(ok, 900));
         assert!(sleep(
@@ -697,6 +718,25 @@ CPU_Mapped model buffer size = 272.81 MiB";
     }
 
     #[test]
+    fn only_offload_the_draft_when_host_and_device_budgets_allow() {
+        let mut dev = Device {
+            vram: 12 * GIB,
+            gpu_free: 9 * GIB,
+            ..Device::default()
+        };
+        let check = |d: &Device, budget| draft_on_host(d, budget, 3 * GIB, draft_bytes(8192));
+        assert!(check(&dev, 5 * GIB));
+        assert!(!check(&dev, 4 * GIB));
+        dev.gpu_free = 11 * GIB;
+        assert!(!check(&dev, 5 * GIB));
+        assert!(!check(&Device::default(), 5 * GIB));
+        let mut cmd = std::process::Command::new("server");
+        configure_draft(&mut cmd, true);
+        let args: Vec<_> = cmd.get_args().collect();
+        assert!(args.windows(2).any(|a| a == ["--spec-draft-ngl", "3"]));
+    }
+
+    #[test]
     fn bundled_draft_requires_a_valid_file_and_live_target_features() {
         let bad = tempfile::NamedTempFile::new().unwrap();
         assert!(verify_draft(bad.path()).is_err());
@@ -726,7 +766,7 @@ CPU_Mapped model buffer size = 272.81 MiB";
     #[cfg(target_os = "linux")]
     fn worker_enables_real_serial_cache_without_drafting() {
         let mut cmd = Command::new(runtime().join("llama-server"));
-        configure(&mut cmd, Ring::new(8192, BALANCED));
+        configure(&mut cmd, Ring::new(8192, BALANCED), false);
         let env: std::collections::HashMap<_, _> = cmd
             .get_envs()
             .filter_map(|(k, v)| Some((k.to_str()?, v?.to_str()?)))
@@ -753,7 +793,7 @@ CPU_Mapped model buffer size = 272.81 MiB";
                 .all(|v| v != "--spec-type" && v != "draft-mtp")
         );
         let mut cmd = Command::new(runtime().join("llama-server"));
-        configure(&mut cmd, Ring::new(8192, BUNDLED));
+        configure(&mut cmd, Ring::new(8192, BUNDLED), false);
         let args: Vec<_> = cmd.get_args().collect();
         assert!(
             args.windows(2)

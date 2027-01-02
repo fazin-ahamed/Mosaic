@@ -538,7 +538,19 @@ impl Studio {
                     },
                 ))
             }
-            panel = panel.child(m)
+            panel = panel.child(if self.book.no_motion {
+                m.into_any_element()
+            } else {
+                m.with_animation(
+                    ("permissions-in", i),
+                    Animation::new(Duration::from_millis(165)),
+                    |d, t| {
+                        let f = (1. - t).powi(3);
+                        d.relative().top(px(6. * f)).opacity(1. - f)
+                    },
+                )
+                .into_any_element()
+            })
         }
         if self.menu == Menu::Models {
             let mut m = p.card().p_1().shadow_lg().child(p.item(
@@ -578,7 +590,19 @@ impl Studio {
                     },
                 ));
             }
-            panel = panel.child(m)
+            panel = panel.child(if self.book.no_motion {
+                m.into_any_element()
+            } else {
+                m.with_animation(
+                    ("models-in", i),
+                    Animation::new(Duration::from_millis(165)),
+                    |d, t| {
+                        let f = (1. - t).powi(3);
+                        d.relative().top(px(6. * f)).opacity(1. - f)
+                    },
+                )
+                .into_any_element()
+            })
         }
         let model = click("choose-model", p.hover, cx, |s, _, _| {
             s.toggle_menu(Menu::Models)

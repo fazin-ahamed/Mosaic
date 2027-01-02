@@ -16,7 +16,6 @@ if [[ $1 == --paged || $1 == --pipeline || $1 == --shared ]]; then
     [[ $2 == 8192 || $2 == 131072 ]] || exit 2
     export MOSAIC_PAGED=$2
     if [[ $1 == --shared ]]; then
-        [[ $2 == 131072 ]] || exit 2
         export MOSAIC_VERIFIER=2 MOSAIC_DIRECT_INDEX=1
         export LD_LIBRARY_PATH="$PWD/artifacts/goal_loop/run-20270101-native/gpu1/work:$LD_LIBRARY_PATH"
     elif [[ $1 == --pipeline ]]; then
@@ -35,6 +34,7 @@ py=.venv-cu/bin/python
 [[ -x $py ]] || py=.venv/bin/python
 if [[ $1 == check_chat ]]; then exec "$py" -B -u "$h/spec/check_chat.py"; fi
 if [[ $1 == check_mixed ]]; then exec "$py" -B -u "$h/spec/check_mixed.py"; fi
+if [[ $1 == compare_width ]]; then exec "$py" -B -u "$h/spec/compare_width.py"; fi
 if [[ $1 == traffic ]]; then exec "$py" -B -u "$h/spec/traffic.py"; fi
 if [[ $1 == measure_bpw ]]; then exec "$py" -B -u "$h/spec/measure_bpw.py"; fi
 exec "$py" -B -u "$h/spec/worker.py" "$@"

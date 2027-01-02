@@ -13,12 +13,72 @@ import unittest
 
 from serve import serve
 from template import render
-from placement import MIB, SIZES, balance_host, file_allowance, pinned_limit, placement
+from placement import (MIB, SIZES, balance_host, file_allowance, pinned_limit,
+                       placement, pressure_sampler, short_cache_limit, yield_to_desktop)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "budget45"))
 from test_speculative import SpeculationTests
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"frontier/refresh/publish/mlx"))
 from continuation import Continuation
+
+
+class PressureTests(unittest.TestCase):
+    def test_spare_ram_replaces_gpu_slots_without_losing_residency(self):
+        ranks=[[1/(i+1) for i in range(256)] for _ in range(40)]
+        for ctx in (8192,131072):
+            for cap in (6144,8192):
+                for mib in (512 if ctx==8192 else 768,1408,2304,3600,6400):
+                    args=([126]*40,ctx,8192*MIB,1360*MIB,9000*MIB,11000,cap,mib*MIB)
+                    p=placement(*args,prior=ranks)
+                    moved=p["moved_to_host"]
+                    self.assertEqual(placement(*args)["device"]-p["device"],moved)
+                    self.assertEqual(moved>0,mib>1408)
+                    self.assertLessEqual(moved,512*MIB)
+                    self.assertLessEqual(p["host"],min(mib,3200 if cap==6144 else mib)*MIB)
+                    self.assertEqual(p["host"],p["overflow"]+sum(r*s*4096 for r,s in zip(p["ram"],SIZES)))
+                    for g,r,s in zip(p["slots"],p["ram"],SIZES):
+                        self.assertTrue(8<=g<=g+r<=256)
+                        self.assertLessEqual((256-g-r)*s*4096,p["overflow"])
+
+    def test_tight_short_session_keeps_all_experts_addressable(self):
+        self.assertEqual(short_cache_limit(865*MIB),512*MIB)
+        self.assertEqual(short_cache_limit(2200*MIB),664*MIB)
+        self.assertEqual(short_cache_limit(4096*MIB,768*MIB),768*MIB)
+        for cap in (6144,8192):
+            args=([126]*40,8192,3200*MIB,1360*MIB,865*MIB,10240,cap)
+            tight=placement(*args,cache_limit=short_cache_limit(865*MIB))
+            self.assertEqual(tight["slots"],placement(*args)["slots"])
+            self.assertLessEqual(tight["host"],512*MIB)
+            self.assertEqual(tight["host"],tight["overflow"]+sum(
+                r*s*4096 for r,s in zip(tight["ram"],SIZES)))
+            for g,r,s in zip(tight["slots"],tight["ram"],SIZES):
+                self.assertGreater(r,0)
+                self.assertLessEqual((256-g-r)*s*4096,tight["overflow"])
+            with self.assertRaises(ValueError):
+                placement(*args,cache_limit=511*MIB)
+
+    def test_swapout_without_stalls(self):
+        counts=iter([5000*MIB,5000*MIB,5010*MIB,5020*MIB,5021*MIB])
+        sample=pressure_sampler(lambda:next(counts),lambda:.02,lambda:14<<30)
+        self.assertEqual(sample(),.02)
+        self.assertEqual(yield_to_desktop(sample,lambda _:None),1.)
+
+    def test_headroom_drops_before_swapout(self):
+        rooms=iter([15,13,11,9,11,11])
+        sample=pressure_sampler(lambda:0,lambda:0.,lambda:next(rooms)<<30)
+        self.assertEqual(sample(),0.)
+        self.assertEqual(yield_to_desktop(sample,lambda _:None),1.)
+        self.assertEqual(sample(),0.)
+
+    def test_pacing_only_under_pressure_and_bounded(self):
+        waits=[]
+        self.assertEqual(yield_to_desktop(lambda: .05, waits.append),0.)
+        self.assertEqual(waits,[])
+        readings=iter([.41,.35,.2])
+        self.assertEqual(yield_to_desktop(lambda: next(readings),waits.append),1.)
+        self.assertEqual(waits,[.5,.5])
+        self.assertEqual(yield_to_desktop(lambda: 1.5,waits.append),4.)
+        self.assertEqual(sum(waits),5.)
 
 
 class ContinuationTests(unittest.TestCase):
@@ -267,7 +327,7 @@ class StreamTests(unittest.TestCase):
             try:
                 self.assertEqual(request(False)[0], 401)
                 for extra in (dict(temperature=.1), dict(tools=[]), dict(response_format={}),
-                              dict(max_tokens=1025), dict(max_tokens=True)):
+                              dict(max_tokens=4097), dict(max_tokens=True)):
                     self.assertEqual(request(**extra)[0], 400)
                 status, data = request()
                 self.assertEqual(status, 200)
@@ -278,6 +338,8 @@ class StreamTests(unittest.TestCase):
                 self.assertEqual(items[-1]["usage"]["total_tokens"], 8)
                 self.assertEqual(items[-1]["choices"][0]["finish_reason"], "stop")
                 self.assertEqual(calls, [("test", 12)])
+                self.assertEqual(request(max_tokens=4096)[0], 200)
+                self.assertEqual(calls[-1], ("test", 4096))
             finally:
                 lease.unlink()
                 server.join(timeout=2)

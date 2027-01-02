@@ -10,6 +10,7 @@ mod model;
 mod mosaic;
 mod native;
 mod tools;
+mod update;
 use anyhow::{Context, Result};
 use serde_json::json;
 
@@ -104,7 +105,21 @@ fn main() -> Result<()> {
             );
             let paged = args.iter().any(|a| a == "--paged");
             let research = paged || args.iter().any(|a| a == "--research");
-            let bundled = dflash && !research;
+            let bundled = args.iter().any(|a| a == "--bundled");
+            anyhow::ensure!(
+                !bundled || (dflash && !research),
+                "Use --bundled with --dflash alone."
+            );
+            let window = if long { mosaic::LONG } else { 8192 };
+            let automatic = if dflash && !research && !bundled {
+                engine::cached_draft(
+                    &m,
+                    &model::Device::detect().with_limit(ram_limit_gib),
+                    window,
+                )
+            } else {
+                None
+            };
             anyhow::ensure!(
                 !research || (dflash && cfg!(target_os = "linux")),
                 "The research worker requires --dflash on Linux."
@@ -121,8 +136,8 @@ fn main() -> Result<()> {
                 args[1] == "--benchmark",
                 if low_ram {
                     mosaic::LOW_MEMORY
-                } else if bundled {
-                    mosaic::BUNDLED
+                } else if dflash && !research {
+                    automatic.unwrap_or(mosaic::BUNDLED)
                 } else if paged || (long && dflash) {
                     mosaic::PAGED
                 } else if dflash {
@@ -132,7 +147,7 @@ fn main() -> Result<()> {
                 } else {
                     mosaic::BALANCED
                 },
-                if long { mosaic::LONG } else { 8192 },
+                window,
                 ram_limit_gib,
             ))?;
         }
@@ -199,7 +214,7 @@ async fn smoke(
         stats.total, stats.elapsed_ms
     );
     anyhow::ensure!(answer.trim() == "9", "Unexpected answer");
-    if slots == mosaic::BUNDLED {
+    if mosaic::speculative(slots) {
         return benchmark::smoke_draft(engine).await;
     }
     engine.release().await

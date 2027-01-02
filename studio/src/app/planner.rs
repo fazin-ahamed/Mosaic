@@ -36,6 +36,11 @@ pub struct Plan {
 }
 impl Plan {
     pub fn new(m: &Model, dev: &Device, ctx: u32, gpu: bool, goal: Goal) -> Self {
+        if goal == Goal::DFlash
+            && let Some(slots) = crate::engine::cached_draft(m, dev, ctx)
+        {
+            return Self::placement(dev, crate::mosaic::Ring::new(ctx, slots));
+        }
         let bundled = m.unified
             && goal == Goal::DFlash
             && crate::mosaic::draft_window(ctx)
@@ -100,7 +105,7 @@ impl Plan {
         let target = match goal {
             Goal::DFlash
                 if ctx == 8192
-                    && Ring::new(ctx, crate::mosaic::DFLASH).min_host() <= dev.free
+                    && Ring::new(ctx, crate::mosaic::DFLASH).host <= Ring::host_budget(dev)
                     && Ring::new(ctx, crate::mosaic::DFLASH).min_gpu() <= dev.gpu_free =>
             {
                 crate::mosaic::DFLASH

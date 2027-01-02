@@ -117,9 +117,86 @@ pub fn has_draft_worker(ctx: u32) -> bool {
             .is_file()
 }
 
+// The portable draft can coexist with the local CUDA verifier. Only select
+// the latter for its original checkpoint and fully provisioned runtime.
+pub fn cached_draft(model: &Model, dev: &Device, ctx: u32) -> Option<u64> {
+    cached_draft_in(&repo(), model, dev, ctx)
+}
+
+fn cached_draft_in(root: &Path, model: &Model, dev: &Device, ctx: u32) -> Option<u64> {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        || !model.unified
+        || !matches!(ctx, 8192 | mosaic::LONG)
+        || dev.sm != "8.6"
+    {
+        return None;
+    }
+    let artifacts = root.join("artifacts/goal_loop");
+    let h = root.join("research/qwen4-35b-a3b");
+    if model.path.parent()? != h.join("frontier/refresh/exact93")
+        || !h.join("spec/worker.sh").is_file()
+        || !h.join("spec/worker.py").is_file()
+        || !h.join("budget45/build/df120/draft.so").is_file()
+        || !h.join("frontier/refresh/draft/model.safetensors").is_file()
+        || !artifacts
+            .join("run-20261231-ora/prior/profiles.json")
+            .is_file()
+        || ![".venv-cu/bin/python", ".venv/bin/python"]
+            .iter()
+            .any(|s| root.join(s).is_file())
+    {
+        return None;
+    }
+    let packed = ctx == 8192 && packed_available(root);
+    let candidates = if packed {
+        [mosaic::PAGED, mosaic::DFLASH]
+    } else {
+        [mosaic::DFLASH, mosaic::PAGED]
+    };
+    candidates.into_iter().find(|&slots| {
+        let plan = mosaic::Ring::new(ctx, slots);
+        let (dir, mode) = dflash_profile(ctx, slots, packed);
+        let build = artifacts.join(dir);
+        let cuda = match mode {
+            None => h.join("budget45/build/df120"),
+            Some("--shared") => artifacts.join("run-20270101-native/gpu1/work"),
+            _ => artifacts.join("run-20270101-spec128/gpu/work"),
+        };
+        plan.slots == slots
+            && plan.check(dev, ctx).is_ok()
+            && build.join("build.json").is_file()
+            && build.join("work/live.so").is_file()
+            && cuda.join("libggml-cuda.so.1").is_file()
+    })
+}
+
+// The optional local CUDA overlay is not part of the portable installer.
+// The worker verifies the binary digests before loading any of these files.
+fn packed_available(root: &Path) -> bool {
+    let artifacts = root.join("artifacts/goal_loop");
+    std::env::var("MOSAIC_PACKED_DRAFT").as_deref() != Ok("0")
+        && [
+            "run-20270102-cache-lab/q8build/draft.so",
+            "run-20270101-release/release-io1/build.json",
+            "run-20270101-release/release-io1/work/live.so",
+            "run-20270101-native/gpu1/work/libggml-cuda.so.1",
+        ]
+        .iter()
+        .all(|file| artifacts.join(file).is_file())
+}
+
 // Preflight and worker launch must select the same pinned CUDA build.
 fn dflash_worker(ctx: u32, slots: u64) -> (&'static str, Option<&'static str>) {
+    dflash_profile(
+        ctx,
+        slots,
+        ctx == 8192 && slots == mosaic::PAGED && packed_available(&repo()),
+    )
+}
+
+fn dflash_profile(ctx: u32, slots: u64, packed: bool) -> (&'static str, Option<&'static str>) {
     match (ctx, slots) {
+        (8192, mosaic::PAGED) if packed => ("run-20270101-release/release-io1", Some("--shared")),
         (mosaic::LONG, mosaic::PAGED)
             if std::env::var("MOSAIC_VICTIM_MIB")
                 .ok()
@@ -174,8 +251,17 @@ pub fn guarded_worker(args: &[String]) -> Result<()> {
         );
         mosaic::Ring::new(ctx, slots).check(&Device::detect(), ctx)?;
         let mut cmd = Command::new(repo().join("research/qwen4-35b-a3b/spec/worker.sh"));
+        cmd.env("MOSAIC_STUDIO_SESSION", "1");
+        cmd.env_remove("MOSAIC_PACKED_DRAFT");
         if let Some(mode) = dflash_worker(ctx, slots).1 {
             cmd.arg(mode).arg(ctx.to_string());
+            if ctx == 8192 && mode == "--shared" {
+                cmd.env("MOSAIC_PACKED_DRAFT", "1");
+                cmd.env("MOSAIC_EXPERT_AIO", "1");
+                cmd.env("MOSAIC_AUTO_CACHE", "1");
+                cmd.env("MOSAIC_AUTO_WIDTH", "1");
+                cmd.env_remove("MOSAIC_VICTIM_MIB");
+            }
         }
         cmd.arg("serve").arg(lease).arg(&args[3]).arg(&args[4]);
         return Err(cmd.exec().into());
@@ -189,9 +275,18 @@ pub fn guarded_worker(args: &[String]) -> Result<()> {
                 && slots == ring.slots,
             "Invalid Mosaic placement"
         );
-        ring.check(&Device::detect(), ctx)?;
+        let device = Device::detect();
+        ring.check(&device, ctx)?;
         let mut cmd = Command::new(mosaic::runtime().join("llama-server"));
-        mosaic::configure(&mut cmd, ring);
+        let high = std::env::var("H2_HOST_ENVELOPE_GIB")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or_default();
+        let budget =
+            mosaic::Ring::host_budget(&device).min((high * crate::model::GIB as f64) as u64);
+        let split = slots == mosaic::BUNDLED
+            && mosaic::draft_on_host(&device, budget, ring.host, mosaic::draft_bytes(ctx));
+        mosaic::configure(&mut cmd, ring, split);
         cmd
     } else {
         ensure!(
@@ -809,6 +904,11 @@ impl Engine {
                         "Disk reads"
                     };
                     engine.device = format!("Mosaic · {} · DFlash2 · {cache}", dev.gpu);
+                    if let Some(bytes) = plan["moved_to_host"].as_u64().filter(|&n| n > 0) {
+                        engine
+                            .device
+                            .push_str(&format!(" · {} moved to RAM", model::size(bytes)));
+                    }
                 }
                 engine.build = if msc {
                     fs::write(dir.join("ready"), [])?;
@@ -1026,12 +1126,84 @@ impl Engine {
 mod tests {
     use super::*;
     use std::io::Read;
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[test]
-    fn shared_scratch_only_for_long_paged_verification() {
-        assert_eq!(dflash_worker(8192, mosaic::DFLASH).1, None);
-        assert_eq!(dflash_worker(8192, mosaic::PAGED).1, Some("--paged"));
+    fn cached_draft_requires_local_runtime_and_honors_ram_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let h = root.join("research/qwen4-35b-a3b");
+        let a = root.join("artifacts/goal_loop");
+        let model = Model {
+            unified: true,
+            path: h.join("frontier/refresh/exact93/model.gguf"),
+            ..Model::default()
+        };
+        let mut dev = Device {
+            free: 20 * model::GIB,
+            gpu_free: 11 * model::GIB,
+            sm: "8.6".into(),
+            ..Device::default()
+        };
+        let touch = |p: PathBuf| {
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, []).unwrap();
+        };
+        for file in [
+            "spec/worker.sh",
+            "spec/worker.py",
+            "budget45/build/df120/draft.so",
+            "frontier/refresh/draft/model.safetensors",
+            "budget45/build/df120/libggml-cuda.so.1",
+        ] {
+            touch(h.join(file));
+        }
+        touch(root.join(".venv/bin/python"));
+        touch(a.join("run-20261231-ora/prior/profiles.json"));
+        for slots in [mosaic::PAGED, mosaic::DFLASH] {
+            let dir = a.join(dflash_profile(8192, slots, false).0);
+            touch(dir.join("build.json"));
+            touch(dir.join("work/live.so"));
+        }
         assert_eq!(
-            dflash_worker(mosaic::LONG, mosaic::PAGED).1,
+            cached_draft_in(root, &model, &dev, 8192),
+            Some(mosaic::DFLASH)
+        );
+        dev.ram_limit_gib = 4;
+        assert_eq!(cached_draft_in(root, &model, &dev, 8192), None);
+        touch(a.join("run-20270101-spec128/gpu/work/libggml-cuda.so.1"));
+        assert_eq!(
+            cached_draft_in(root, &model, &dev, 8192),
+            Some(mosaic::PAGED)
+        );
+        assert_eq!(cached_draft_in(root, &model, &dev, 16384), None);
+        touch(a.join("run-20270101-release/release-io1/build.json"));
+        touch(a.join("run-20270101-release/release-io1/work/live.so"));
+        touch(a.join("run-20270101-native/gpu1/work/libggml-cuda.so.1"));
+        assert!(!packed_available(root));
+        touch(a.join("run-20270102-cache-lab/q8build/draft.so"));
+        if std::env::var("MOSAIC_PACKED_DRAFT").as_deref() != Ok("0") {
+            assert!(packed_available(root));
+            assert_eq!(
+                cached_draft_in(root, &model, &dev.clone().with_limit(0), 8192),
+                Some(mosaic::PAGED)
+            );
+        }
+        dev.ram_limit_gib = 2;
+        assert_eq!(cached_draft_in(root, &model, &dev, 8192), None);
+    }
+    #[test]
+    fn packed_draft_only_changes_the_short_paged_worker() {
+        assert_eq!(dflash_profile(8192, mosaic::DFLASH, true).1, None);
+        assert_eq!(
+            dflash_profile(8192, mosaic::PAGED, false).1,
+            Some("--paged")
+        );
+        assert_eq!(
+            dflash_profile(8192, mosaic::PAGED, true),
+            ("run-20270101-release/release-io1", Some("--shared"))
+        );
+        assert_eq!(
+            dflash_profile(mosaic::LONG, mosaic::PAGED, true).1,
             Some("--shared")
         );
     }

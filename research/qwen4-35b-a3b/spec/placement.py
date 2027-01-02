@@ -1,6 +1,62 @@
 """Allocate original expert packets within the worker's enforced MemoryHigh."""
+import os
+from pathlib import Path
+import time
+
 MIB = 1 << 20
 SIZES = [206]*24 + [230]*8 + [262]*8
+
+
+def memory_pressure():
+    for line in Path("/proc/pressure/memory").read_text().splitlines():
+        if line.startswith("full "):
+            return float(line.split()[1].split("=")[1])
+    return 100.
+
+
+def swapout_bytes():
+    with Path("/proc/vmstat").open() as f:
+        for line in f:
+            if line.startswith("pswpout "):
+                return int(line.split()[1])*os.sysconf("SC_PAGE_SIZE")
+    return 0
+
+
+def available_bytes():
+    with Path("/proc/meminfo").open() as f:
+        for line in f:
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1])*1024
+    raise RuntimeError("Missing MemAvailable")
+
+
+def pressure_sampler(swap=swapout_bytes, psi=memory_pressure, available=available_bytes):
+    # A burst of swapping can precede a rise in the kernel's ten-second
+    # stall average. Track deltas per session, never the cumulative count.
+    last,headroom=swap(),available()
+    def sample():
+        nonlocal last,headroom
+        now,room=swap(),available()
+        # Back off before a sudden desktop allocation reaches swap. A
+        # steady dip below the admission reserve also warrants a pause.
+        burst=now-last>=8*MIB or (room<12<<30 and headroom-room>=1<<30)
+        last,headroom=now,room
+        return max(.4 if burst or room<10<<30 else 0.,psi())
+    return sample
+
+
+def yield_to_desktop(sample, sleep=time.sleep):
+    """Back off at committed boundaries before the supervisor's memory stops."""
+    if sample()<.4:
+        return 0.
+    # The kernel updates avg10 every two seconds. Use a lower resume
+    # threshold to avoid alternating read bursts and stalls. Keep each
+    # pause bounded so a connected client can still cancel the request.
+    for n in range(1,9):
+        sleep(.5)
+        if sample()<=.2:
+            return n*.5
+    return 4.
 
 
 def balance_host(plan, prior):
@@ -43,6 +99,14 @@ def pinned_limit(free, overhead, limit=None):
     return ceiling if limit is None else min(ceiling,limit)
 
 
+def short_cache_limit(free, limit=None):
+    # An 8K launch can claim over 1.3 GiB before the first token even
+    # with no expert pages pinned. Inactive files aren't free pin slots.
+    # On a tight desktop allow a smaller bank, retaining the full spill.
+    ceiling=max(512*MIB,free-1536*MIB)
+    return ceiling if limit is None else min(limit,ceiling)
+
+
 def file_allowance(mem, gpu_cap_mib, pressure):
     # Linux counts clean file cache as used. Only count a small fraction of
     # inactive pages, excluding even potentially mapped or dirty pages. This
@@ -54,7 +118,7 @@ def file_allowance(mem, gpu_cap_mib, pressure):
 
 
 def placement(base, window, high, overhead, free=None, gpu_free_mib=None, gpu_cap_mib=8192,
-              cache_limit=None):
+              cache_limit=None, prior=None):
     if window not in (8192,131072) or len(base)!=40:
         raise ValueError("Unsupported context or layer count")
     # A fixed upper bound prevented even an idle machine from ever loading
@@ -71,8 +135,9 @@ def placement(base, window, high, overhead, free=None, gpu_free_mib=None, gpu_ca
         available = min(available, max(768*MIB, (free//(256*MIB)-6)*256*MIB))
     if cache_limit is not None:
         available = min(available,cache_limit)
-    if available < 768*MIB:
-        raise ValueError("Less than 768 MiB available for the host expert cache")
+    minimum=512 if window==8192 and cache_limit is not None and cache_limit<768*MIB else 768
+    if available < minimum*MIB:
+        raise ValueError(f"Less than {minimum} MiB available for the host expert cache")
     # Budget 7,808 MiB for all device buffers. The larger KV cache takes
     # the space of 36 more packets per layer at 128K.
     slots = [n+(9 if window==8192 else -27) for n in base]
@@ -93,6 +158,12 @@ def placement(base, window, high, overhead, free=None, gpu_free_mib=None, gpu_ca
             if max(slots)==8:
                 raise ValueError("Insufficient GPU space for minimum placement")
             slots = [max(8,n-1) for n in slots]
+    # Beyond the 4 GiB profile, spend two thirds of additional host space
+    # avoiding SSD misses. The remainder can replace lower-ranked GPU slots.
+    transfer=0
+    if prior is not None:
+        transfer=min(512*MIB,max(0,available-1408*MIB)//3)
+        available-=transfer
     # Share one overflow region between layers. It can serve even a prefill
     # that needs all remaining packets together, regardless of eviction order.
     for fraction in range(256,-1,-1):
@@ -100,6 +171,28 @@ def placement(base, window, high, overhead, free=None, gpu_free_mib=None, gpu_ca
         overflow = max((256-g-r)*s for g,r,s in zip(slots,host,size))
         total = sum(r*s for r,s in zip(host,size)) + overflow
         if total<=available:
-            return dict(host=total,slots=slots,ram=host,overflow=overflow,window=window,
-                        device=sum(g*s for g,s in zip(slots,size)))
+            plan=dict(host=total,slots=slots,ram=host,overflow=overflow,window=window,
+                      device=sum(g*s for g,s in zip(slots,size)))
+            if prior is None:
+                return plan
+            plan=balance_host(plan,prior)
+            # Move a whole expert at a time. The resident set and maximum
+            # spill size don't change. Keep the eight mandatory device slots.
+            from heapq import heappush, heappop
+            heap=[]
+            ranks=[sorted(row,reverse=True) for row in prior]
+            def offer(i):
+                if slots[i]>8:
+                    heappush(heap,(ranks[i][slots[i]-1],i))
+            for i in range(40): offer(i)
+            moved=0
+            while heap and moved<transfer:
+                _,i=heappop(heap)
+                if moved+size[i]<=transfer:
+                    slots[i]-=1
+                    plan["ram"][i]+=1
+                    moved+=size[i]
+                    offer(i)
+            return dict(plan,host=plan["host"]+moved,device=plan["device"]-moved,
+                        moved_to_host=moved)
     raise ValueError("No feasible cache")

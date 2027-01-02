@@ -3591,7 +3591,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic-studio"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",

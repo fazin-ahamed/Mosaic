@@ -7,6 +7,8 @@ o=$PWD/artifacts/goal_loop/run-20270101-native
 if [[ ${1:-} == apple-* ]]; then o=$PWD/artifacts/goal_loop/run-20270101-apple; fi
 if [[ ${1:-} == overlap-* ]]; then o=$PWD/artifacts/goal_loop/run-20270101-overlap; fi
 if [[ ${1:-} == release-* ]]; then o=$PWD/artifacts/goal_loop/run-20270101-release; fi
+if [[ ${1:-} == q8* ]]; then o=$PWD/artifacts/goal_loop/run-20270102-cache-lab; fi
+if [[ ${1:-} == adaptive* ]]; then o=$PWD/artifacts/goal_loop/run-20270102-auto; fi
 py=.venv-cu/bin/python
 [[ -x $py ]] || py=.venv/bin/python
 tag=${1:?fresh run name}; shift
@@ -25,12 +27,15 @@ case "$1" in
     set -- "$h/multicast/mlx-test/venv/bin/python" -B -u "$file" "$@" ;;
   app) shift; set -- cargo "$@" --manifest-path studio/Cargo.toml --target-dir studio/target --locked --offline -j 1 ;;
   draft_top) set -- "$py" -B -u "$d/draft_top.py" ;;
+  packed_draft) set -- "$py" -B -u "$d/packed_draft.py" ;;
   build|audit|check_app|tests|native_test|package_native|measure|verify_long|cuda_cache|lowmem|profile_gpu|replay_cache) action=$1; shift; set -- "$py" -B -u "$d/$action.py" "$@" ;;
   --compact) shift; ram=10; set -- "$d/worker.sh" --paged "$@" ;;
   measure_bpw|traffic) set -- "$d/worker.sh" --paged 131072 "$@" ;;
   bench|check_chat|--paged|--pipeline|--shared) profile=full; ram=10; set -- "$d/worker.sh" "$@" ;;
   *) exit 2 ;;
 esac
+if [[ $tag == q8* ]]; then ram=4; fi
+if [[ $tag == adaptive* ]]; then ram=6; fi
 "$py" scripts/mosaic_local_run.py --profile "$profile" --host-cap-gib "$ram" --seconds 1200 \
  --run-dir "$o/$tag" --env OPENBLAS_NUM_THREADS=1 --env OMP_NUM_THREADS=1 \
  --env MKL_NUM_THREADS=1 --env PYTHONDONTWRITEBYTECODE=1 -- "$@" >"$o/$tag.log" 2>&1 || {

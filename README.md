@@ -50,7 +50,9 @@ Studio stores conversations, drafts, tool output and undo data in a local plain-
 
 Open **My models → Qwen4 35B A3B → Optimize for → DFlash2**. The binary packages include a [240 MB draft model](https://huggingface.co/gufo-org/Qwen4-35B-A3B-DFlash2-GGUF/tree/66d7eb473e4a26ce6331e7cf78a2551b439e341a). It proposes up to three tokens at a time for Unified to verify. You can choose 8K, 16K, 32K, 64K or 128K if memory allows.
 
-DFlash2 is experimental and uses greedy decoding. Output can differ from Balanced. Tools use the loaded worker. Other GGUFs use standard decoding because the draft depends on Qwen4's internal layers. The earlier Linux research benchmark uses a different verifier.
+DFlash2 is experimental and uses greedy decoding. Output can differ from Balanced. Tools use the loaded worker. Other GGUFs use standard decoding because the draft depends on Qwen4's internal layers.
+
+**Studio 0.1.3 source build.** When a dedicated GPU is short on space and RAM is available, Studio can put part of the bundled draft on the CPU. A provisioned Linux sm_86 development checkout can also use the adaptive expert cache with Qwen4 Unified at 8K. It keeps frequently used experts on the GPU and moves others to RAM within the worker limit. That path requires additional local CUDA libraries and uses a different verifier from the portable packages.
 
 The [benchmark report](https://github.com/fazin-ahamed/Mosaic/blob/main/docs/performance.md) lists the hardware, memory limits, exact comparisons and time spent restoring long contexts. A 128K window is a capacity setting. Throughput depends on how much of that window is occupied, the prompt, the model and the available cache.
 

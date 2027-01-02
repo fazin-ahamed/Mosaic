@@ -65,7 +65,7 @@ def serve(port,lease,parent,complete,render,decode,window=8192):
                     return self.reply({"error":{"message":"Choose Balanced for sampling or tools."}},400)
                 text=render(body["messages"]) if chat else body["prompt"]
                 limit=body["max_tokens" if chat else "n_predict"]
-                if not isinstance(text,str) or type(limit)!=int or not 2<=limit<=1024:
+                if not isinstance(text,str) or type(limit)!=int or not 2<=limit<=min(window//2,8192):
                     raise ValueError()
             except (KeyError,ValueError,TypeError,RuntimeError,IndexError):
                 return self.reply({"error":{"message":"Use plain text messages and a valid output length."}},400)

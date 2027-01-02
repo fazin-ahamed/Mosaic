@@ -41,6 +41,20 @@ All four formats use Vulkan for the interface and CUDA for the supplied inferenc
 
 The Linux guard reserves 10 GiB of host memory for other applications. Even a small CPU session requires at least 12 GiB of available RAM and 7.5 GiB of free NVIDIA memory for admission. Unified needs more headroom. A refused launch leaves the model files alone. See the device view, unload other models and check the worker log under `MOSAIC_HOME/runs`. Never run the worker outside its supervisor to bypass admission.
 
+## Automatic memory placement in 0.1.3
+
+Choose **DFlash2** for greedy chat with the verified Qwen4 Unified pair. Keep the RAM limit on Auto to let Studio use spare memory. A manual limit always takes priority. Unload and reopen the model to recalculate placement after another app frees memory.
+
+On devices that report dedicated GPU memory, the bundled worker can put two of the five draft layers on the CPU when less than 10 GiB of VRAM is free. Studio checks for room for the entire draft and a 512 MiB safety margin above the base allocation first. CPU drafting can slow replies. Devices without a separate VRAM reading keep the backend's normal placement.
+
+The Linux development checkout can also select the local sm_86 CUDA verifier at 8K. It needs the original verified checkpoint, CUDA overlays, packed proposer and worker dependencies. The worker checks their identities at startup. With these files installed, no environment flags are needed. Set `MOSAIC_PACKED_DRAFT=0` before launch to use the previous development profile. The portable packages continue to use the bundled Q4_K_M draft. Balanced keeps its own generation settings.
+
+## Check for updates
+
+In builds with the version badge, click it or choose **Preferences → Check now**. Studio checks the public GitHub release feed daily when idle. You can turn off **Check automatically**. **Remind me later** postpones the prompt for 24 hours, even across restarts.
+
+**Update now** downloads the installer for your platform. Studio checks its size and SHA-256 against the published release. Use **Open installer** for Windows, macOS, DEB or RPM. A writable AppImage can replace itself after you choose **Install update**. Reopen Studio to use the new version. A Linux source checkout or extracted archive offers a separate AppImage and preserves your current installation.
+
 ## Model setup
 
 For a short setup test, use **Add model → Qwen2.5 0.5B Instruct**. The pinned Q4_K_M file is 491,400,032 bytes. Studio validates SHA-256 before publishing a download. Choosing the same revision and file lets it resume a partial transfer.
@@ -59,6 +73,8 @@ Choose **Balanced** and start with 8K. Larger windows increase memory demand. Op
 Open the verified pair and select **Optimize for → DFlash2 → Open chat**. Studio checks the included draft's SHA-256 and verifies its initialization in the local worker. If the check fails, reinstall the complete package or choose Balanced. No separate server or draft download is needed in a binary install.
 
 DFlash2 supports the 8K, 16K, 32K, 64K and 128K setup choices. It uses greedy chat, keeps prompt caching off and can answer differently from Balanced. The bundled draft uses intermediate features of Qwen4 35B A3B. Other GGUF models use their own metadata, tokenizer and standard worker. Changing tool permissions keeps the current model and context window loaded.
+
+On a Linux sm_86 development machine with the original Unified files and the local CUDA research runtime, 8K and 128K can use the cached verifier. **Adaptive expert cache** sizes the cache at launch within the configured RAM and GPU budgets. **Resident experts** requires more free memory. This verifier checks greedy tokens against its own target. Its output can differ from the packaged Balanced profile. Use `--dflash --bundled` to test the portable draft explicitly.
 
 ### Chat and tool permissions
 

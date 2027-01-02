@@ -1,0 +1,5 @@
+# Adaptive Qwen4 Unified trial
+
+Goal above 100 sustained visible output steps/s, identical greedy decisions. Use the existing guarded native RTX 3060 worker at 8K on 22 requests, including eight repeats. Compare with the published local width-one trace and the previous packed-draft run. Require clean exits with no worker swap. Count all decode waits. Report end-to-end request rate separately. Keep the emergency thermal and pressure stops. No shuffling prompts, reusing answers, changing the checkpoint, sampling or skipping target verification.
+
+Spend only actual surplus CPU memory on transferring a bounded set of lower-ranked GPU packets and keeping more missing experts in RAM. Cap RAM by the user limit, supervisor working budget, available RAM, desktop reserve and pressure. Test a causal shortening rule for drafts when recent blocks both wasted verification rows and needed substantial disk fills. Enable it only if it reduces wasted work without compromising correctness. Report actual placement and any differences between runs.
