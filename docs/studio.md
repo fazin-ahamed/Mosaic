@@ -57,7 +57,7 @@ Choose **Settings → Updates → Check now**. Studio checks the public GitHub r
 
 ## Model setup
 
-**Models → +** suggests [Qwen4 35B A3B MSC Unified](https://huggingface.co/fazinahamed/Qwen4-35B-A3B-MSC-Unified), a 31.2 GiB download. For a short setup test, search for `Qwen/Qwen2.5-0.5B-Instruct-GGUF` and choose the Q4_K_M file. Studio validates SHA-256 before publishing a download. Choosing the same revision and file lets it resume a partial transfer.
+**Models → +** suggests [Qwen4 35B A3B MSC Unified](https://huggingface.co/fazinahamed/Qwen4-35B-A3B-MSC-Unified), a 31.2 GiB download. For a short setup test, paste `Qwen/Qwen2.5-0.5B-Instruct-GGUF` into the box, choose **Find** and download the Q4_K_M file. Studio validates SHA-256 before publishing a download. Choosing the same revision and file lets it resume a partial transfer.
 
 For the Mosaic Qwen4 pair, keep the following files in one folder and choose the folder or either part. Studio verifies the complete pair on import.
 
