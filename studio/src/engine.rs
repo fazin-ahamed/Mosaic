@@ -147,8 +147,8 @@ fn cached_draft_in(root: &Path, model: &Model, dev: &Device, ctx: u32) -> Option
     {
         return None;
     }
-    let packed = ctx == 8192 && packed_available(root);
-    let candidates = if packed {
+    let packed = packed_profile(root, ctx);
+    let candidates = if packed.is_some() {
         [mosaic::PAGED, mosaic::DFLASH]
     } else {
         [mosaic::DFLASH, mosaic::PAGED]
@@ -172,31 +172,50 @@ fn cached_draft_in(root: &Path, model: &Model, dev: &Device, ctx: u32) -> Option
 
 // The optional local CUDA overlay is not part of the portable installer.
 // The worker verifies the binary digests before loading any of these files.
-fn packed_available(root: &Path) -> bool {
+const ELASTIC: &str = "run-20270102-elastic/native4";
+const PACKED: &str = "run-20270101-release/release-io1";
+
+fn packed_profile(root: &Path, ctx: u32) -> Option<&'static str> {
     let artifacts = root.join("artifacts/goal_loop");
-    std::env::var("MOSAIC_PACKED_DRAFT").as_deref() != Ok("0")
-        && [
-            "run-20270102-cache-lab/q8build/draft.so",
-            "run-20270101-release/release-io1/build.json",
-            "run-20270101-release/release-io1/work/live.so",
-            "run-20270101-native/gpu1/work/libggml-cuda.so.1",
-        ]
-        .iter()
-        .all(|file| artifacts.join(file).is_file())
+    if !matches!(ctx, 8192 | mosaic::LONG)
+        || std::env::var("MOSAIC_PACKED_DRAFT").as_deref() == Ok("0")
+        || std::env::var("MOSAIC_EXPERT_AIO").as_deref() == Ok("0")
+        || (ctx == mosaic::LONG && std::env::var_os("MOSAIC_VICTIM_MIB").is_some())
+        || !artifacts
+            .join("run-20270102-cache-lab/q8build/draft.so")
+            .is_file()
+        || !artifacts
+            .join("run-20270101-native/gpu1/work/libggml-cuda.so.1")
+            .is_file()
+    {
+        return None;
+    }
+    let ready = |dir: &str| {
+        let path = artifacts.join(dir);
+        path.join("build.json").is_file() && path.join("work/live.so").is_file()
+    };
+    if ready(ELASTIC) && std::env::var("MOSAIC_PREFETCH").as_deref() != Ok("1") {
+        return Some(ELASTIC);
+    }
+    (ctx == 8192 && ready(PACKED)).then_some(PACKED)
 }
 
 // Preflight and worker launch must select the same pinned CUDA build.
 fn dflash_worker(ctx: u32, slots: u64) -> (&'static str, Option<&'static str>) {
-    dflash_profile(
-        ctx,
-        slots,
-        ctx == 8192 && slots == mosaic::PAGED && packed_available(&repo()),
-    )
+    dflash_profile(ctx, slots, packed_profile(&repo(), ctx))
 }
 
-fn dflash_profile(ctx: u32, slots: u64, packed: bool) -> (&'static str, Option<&'static str>) {
+fn dflash_profile(
+    ctx: u32,
+    slots: u64,
+    packed: Option<&'static str>,
+) -> (&'static str, Option<&'static str>) {
+    if slots == mosaic::PAGED
+        && let Some(dir) = packed
+    {
+        return (dir, Some("--shared"));
+    }
     match (ctx, slots) {
-        (8192, mosaic::PAGED) if packed => ("run-20270101-release/release-io1", Some("--shared")),
         (mosaic::LONG, mosaic::PAGED)
             if std::env::var("MOSAIC_VICTIM_MIB")
                 .ok()
@@ -253,9 +272,10 @@ pub fn guarded_worker(args: &[String]) -> Result<()> {
         let mut cmd = Command::new(repo().join("research/qwen4-35b-a3b/spec/worker.sh"));
         cmd.env("MOSAIC_STUDIO_SESSION", "1");
         cmd.env_remove("MOSAIC_PACKED_DRAFT");
-        if let Some(mode) = dflash_worker(ctx, slots).1 {
+        let (build, mode) = dflash_worker(ctx, slots);
+        if let Some(mode) = mode {
             cmd.arg(mode).arg(ctx.to_string());
-            if ctx == 8192 && mode == "--shared" {
+            if build == ELASTIC || (ctx == 8192 && build == PACKED) {
                 cmd.env("MOSAIC_PACKED_DRAFT", "1");
                 cmd.env("MOSAIC_EXPERT_AIO", "1");
                 cmd.env("MOSAIC_AUTO_CACHE", "1");
@@ -1160,7 +1180,7 @@ mod tests {
         touch(root.join(".venv/bin/python"));
         touch(a.join("run-20261231-ora/prior/profiles.json"));
         for slots in [mosaic::PAGED, mosaic::DFLASH] {
-            let dir = a.join(dflash_profile(8192, slots, false).0);
+            let dir = a.join(dflash_profile(8192, slots, None).0);
             touch(dir.join("build.json"));
             touch(dir.join("work/live.so"));
         }
@@ -1179,10 +1199,22 @@ mod tests {
         touch(a.join("run-20270101-release/release-io1/build.json"));
         touch(a.join("run-20270101-release/release-io1/work/live.so"));
         touch(a.join("run-20270101-native/gpu1/work/libggml-cuda.so.1"));
-        assert!(!packed_available(root));
+        assert_eq!(packed_profile(root, 8192), None);
         touch(a.join("run-20270102-cache-lab/q8build/draft.so"));
-        if std::env::var("MOSAIC_PACKED_DRAFT").as_deref() != Ok("0") {
-            assert!(packed_available(root));
+        if std::env::var("MOSAIC_PACKED_DRAFT").as_deref() != Ok("0")
+            && std::env::var("MOSAIC_EXPERT_AIO").as_deref() != Ok("0")
+        {
+            assert_eq!(packed_profile(root, 8192), Some(PACKED));
+            assert_eq!(packed_profile(root, mosaic::LONG), None);
+            touch(a.join(ELASTIC).join("build.json"));
+            assert_eq!(packed_profile(root, 8192), Some(PACKED));
+            touch(a.join(ELASTIC).join("work/live.so"));
+            if std::env::var("MOSAIC_PREFETCH").as_deref() != Ok("1") {
+                assert_eq!(packed_profile(root, 8192), Some(ELASTIC));
+                if std::env::var_os("MOSAIC_VICTIM_MIB").is_none() {
+                    assert_eq!(packed_profile(root, mosaic::LONG), Some(ELASTIC));
+                }
+            }
             assert_eq!(
                 cached_draft_in(root, &model, &dev.clone().with_limit(0), 8192),
                 Some(mosaic::PAGED)
@@ -1192,19 +1224,16 @@ mod tests {
         assert_eq!(cached_draft_in(root, &model, &dev, 8192), None);
     }
     #[test]
-    fn packed_draft_only_changes_the_short_paged_worker() {
-        assert_eq!(dflash_profile(8192, mosaic::DFLASH, true).1, None);
+    fn packed_draft_only_changes_the_paged_worker() {
+        assert_eq!(dflash_profile(8192, mosaic::DFLASH, Some(ELASTIC)).1, None);
+        assert_eq!(dflash_profile(8192, mosaic::PAGED, None).1, Some("--paged"));
         assert_eq!(
-            dflash_profile(8192, mosaic::PAGED, false).1,
-            Some("--paged")
+            dflash_profile(8192, mosaic::PAGED, Some(PACKED)),
+            (PACKED, Some("--shared"))
         );
         assert_eq!(
-            dflash_profile(8192, mosaic::PAGED, true),
-            ("run-20270101-release/release-io1", Some("--shared"))
-        );
-        assert_eq!(
-            dflash_profile(mosaic::LONG, mosaic::PAGED, true).1,
-            Some("--shared")
+            dflash_profile(mosaic::LONG, mosaic::PAGED, Some(ELASTIC)),
+            (ELASTIC, Some("--shared"))
         );
     }
 
