@@ -25,9 +25,9 @@ python research/qwen4-35b-a3b/spec/repack.py artifacts/goal_loop/run-20270102-wi
 
 In Studio's paged 8K session, the host cache can shrink to a 512 MiB ceiling after admission when little RAM is immediately free. The cap includes a shared scratch area large enough for all missing experts in any one prefill layer. Smaller placements preserve the target, but can require more SSD reads. The original admission reserve and 128K minimum still apply. The worker checks for swap bursts, Linux memory stalls and sharp drops in available RAM before uploads and between committed blocks. Pauses last at most four seconds per check. The external supervisor can still stop a session.
 
-Studio chooses the [bounded placement](placement.py) at 128K and when the regular 8K placement does not fit. It reserves 1,360 MiB of the worker's MemoryHigh for non-cache costs. Admission requires room for at least a 768 MiB budget. The allocated bytes are rounded down to fit whole packets. With the 8 GiB GPU envelope the 128K profile trades 36 device slots per layer for long-context buffers relative to paged 8K. The 6 GiB profile retains its 3,200 MiB host cache ceiling.
+Studio chooses the [bounded placement](placement.py) at 128K and when the regular 8K placement does not fit. It reserves 1,360 MiB of the worker's MemoryHigh for non-cache costs. Admission requires room for at least a 768 MiB budget. The allocated bytes are rounded down to fit whole packets. With the 8 GiB GPU envelope the 128K profile trades 36 device slots per layer for long-context buffers relative to paged 8K. The 6 GiB profile has a 3,840 MiB host cache ceiling with the eight-row verifier and 3,200 MiB with earlier ones.
 
-The planner checks immediately free memory separately. On the 8 GiB profile with at least 1.5 GiB free and ten-second full memory pressure at or below 0.1%, it can also count one fifth of estimated clean inactive file cache, up to 2 GiB. It subtracts mapped, dirty and writeback memory from that estimate. This cannot raise MemoryHigh or the allowance based on current MemAvailable.
+The planner checks immediately free memory separately. With at least 1.5 GiB free and ten-second full memory pressure at or below 0.1%, it can also count one fifth of estimated clean inactive file cache, up to 2 GiB. It subtracts mapped, dirty and writeback memory from that estimate. This cannot raise MemoryHigh or the allowance based on current MemAvailable.
 
 The host planner leaves up to 512 MiB of additional room for file-backed pages before adding slots beyond the minimum. The GPU placement also depends on free VRAM. Below 9.5 GiB free, Studio requests the supervisor's smaller 6 GiB envelope. The worker reads the assigned cap, cuts device slots to leave room for other applications, and stops if its sampled GPU allocation exceeds the cap. Use `--compact` in place of `--paged` with `run.sh` to test that smaller envelope directly.
 
@@ -61,7 +61,7 @@ bash "$S/run.sh" q8Proof audit serial1 q8Check q8Speed
 
 On the local RTX 3060 build, `--four` runs the packed 8K Unified worker under the supervisor with a 6 GiB host maximum. The worker limits its GPU expert bank to 1,248 MiB, monitors process VRAM and exits on a sample above 4,096 MiB. The original GPU admission checks still apply. This is a process budget on a larger card. A physical 4 GiB board needs separate qualification.
 
-The smaller bank uses a draft margin of 0.85 to reduce work on unlikely continuations. The target still verifies every emitted token. Other profiles retain 0.15. Use `--margin .15` for a same-placement control.
+The smaller bank uses a draft margin of 0.85 to reduce work on unlikely continuations. The target still verifies every emitted token. The eight-row verifier uses 1.5 on its larger profiles, and earlier verifiers use 0.15. Use `--margin .15` for a same-placement control.
 
 Use fresh tags for each run. The RAM cache may shrink if other applications need memory. The audit collects full logit hashes, so measure speed in a separate timed pass.
 
