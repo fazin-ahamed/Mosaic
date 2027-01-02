@@ -7,7 +7,7 @@ on:
         description: Installer
         required: true
         type: choice
-        options: [macos, windows]
+        options: [macos, windows, linux]
       native_run:
         description: Successful Native Studio run ID
         required: true
@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   package:
-    runs-on: ${{ inputs.platform == 'macos' && 'macos-15' || 'windows-2025' }}
+    runs-on: ${{ inputs.platform == 'macos' && 'macos-15' || inputs.platform == 'linux' && 'ubuntu-24.04' || 'windows-2025' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -30,6 +30,7 @@ jobs:
           sparse-checkout: |
             studio
             scripts/packaging
+            mosaicvm/runtime
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -46,7 +47,7 @@ jobs:
           CUDA: ${{ inputs.cuda_run }}
           PLATFORM: ${{ inputs.platform }}
         run: |
-          import hashlib, json, os, subprocess, sys
+          import hashlib, json, os, shutil, subprocess, sys, tarfile
           from pathlib import Path
           sys.path.insert(0, "scripts")
           from package_studio import TARGETS, package
@@ -70,10 +71,52 @@ jobs:
                       subprocess.run([*api, base + "artifacts/" + str(artifact["id"]) + "/zip"], stdout=out, check=True)
                   with archive.open("rb") as f:
                       assert "sha256:" + hashlib.file_digest(f, "sha256").hexdigest() == artifact["digest"]
-          fetch(os.environ["NATIVE"], "native.yml", ["studio-" + runner, "worker-" + runner])
+          fetch(os.environ["NATIVE"], "native.yml", ["studio-" + runner] + ([] if platform == "linux" else ["worker-" + runner]))
           if platform == "windows":
               fetch(os.environ["CUDA"], "windows-cuda.yml", ["worker-windows-cuda"])
-          package(platform, inputs, Path("dist"), None)
+          llama = None
+          if platform == "linux":
+              # The CUDA 13 worker is built by hand. Reuse the published one: package() checks
+              # each library against studio/msc-dist.sha256.
+              stem = "Mosaic-Studio-0.1.2-linux-x86_64"
+              sums = {"tar.gz": "c0df50eed007a49fc53cff4241b711101d75ddb5c3c2c7681dff862a3d7d7b0f",
+                      "AppImage": "1e829615569d5bded0e6ae4ab9102812eae716adb03821001a98cfcb1c4d2bc6"}
+              for kind, digest in sums.items():
+                  name = stem + "." + kind
+                  subprocess.run(["gh", "release", "download", "v0.1.2", "-R", os.environ["GITHUB_REPOSITORY"], "-p", name, "-D", "inputs"], check=True)
+                  with (inputs / name).open("rb") as f:
+                      assert hashlib.file_digest(f, "sha256").hexdigest() == digest
+              with tarfile.open(inputs / (stem + ".tar.gz")) as t:
+                  t.extractall(inputs / "previous", filter="data")
+              previous = inputs / "previous/Mosaic Studio"
+              (previous / "studio/runtime/linux-sm86-dist").rename(inputs / "linux-runtime")
+              llama = inputs / "llama"
+              llama.mkdir()
+              shutil.copy(previous / "llama.cpp-LICENSE.txt", llama / "LICENSE")
+              shutil.copytree(previous / "licenses", llama / "licenses")
+              # The published AppImage starts with the runtime that linux.sh verifies.
+              image = inputs / (stem + ".AppImage")
+              image.chmod(0o755)
+              size = int(subprocess.check_output([image.resolve(), "--appimage-offset"]))
+              with image.open("rb") as f:
+                  (inputs / "runtime-x86_64").write_bytes(f.read(size))
+          package(platform, inputs, Path("dist"), llama)
+      - name: Build, install and open the Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libwebkit2gtk-4.1-0 libgtk-3-0t64 rpm squashfs-tools desktop-file-utils xvfb imagemagick
+          bash scripts/packaging/linux.sh dist inputs/runtime-x86_64
+          rpm -qp --requires dist/*.rpm
+          dpkg-deb --info dist/*.deb
+          # The CUDA worker needs a newer glibc than this runner. Extract the packages to check the app itself.
+          dpkg-deb -x dist/*.deb deb
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE"/dist/*.AppImage --appimage-extract >/dev/null)
+          diff -r deb/opt/mosaic-studio "$RUNNER_TEMP/squashfs-root/opt/mosaic-studio"
+          xvfb-run -a -s '-screen 0 1280x800x24' python studio/window_check.py "$RUNNER_TEMP/squashfs-root/opt/mosaic-studio/studio/mosaic-studio" screenshots
+      - name: Open the packaged Mac app
+        if: runner.os == 'macOS'
+        run: python studio/window_check.py "$(ls -d dist/staging/*/'Mosaic Studio')/Mosaic Studio.app/Contents/MacOS/mosaic-studio" screenshots
       - name: Install and uninstall Windows Studio
         if: runner.os == 'Windows'
         shell: pwsh
@@ -99,6 +142,17 @@ jobs:
           }
           python studio\window_check.py "$path\Mosaic Studio.exe" screenshots
           if ($LASTEXITCODE) { throw "The installed app did not open" }
+          # This runner has no GPU, so answer one question on the CPU with the installed worker.
+          $model = "$env:RUNNER_TEMP\qwen2.5-0.5b-instruct-q4_k_m.gguf"
+          curl.exe -sSfL -o $model https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf
+          if ((Get-FileHash $model).Hash -ne '74A4DA8C9FDBCD15BD1F6D01D621410D31C6FC00986F5EB687824E7B93D7A9DB') { throw "Bad model download" }
+          $env:MOSAIC_HOME = "$env:RUNNER_TEMP\smoke-home"
+          $env:MOSAIC_BACKEND = "vulkan"
+          $smoke = Start-Process -FilePath "$path\Mosaic Studio.exe" -ArgumentList "--smoke `"$model`"" -PassThru -RedirectStandardOutput smoke.txt -RedirectStandardError smoke-errors.txt
+          $null = $smoke.Handle
+          if (!$smoke.WaitForExit(600000)) { $smoke.Kill(); Write-Host "Timed out" }
+          Get-Content smoke.txt, smoke-errors.txt
+          if ($smoke.ExitCode -ne 0) { Get-ChildItem $env:MOSAIC_HOME -Recurse -Filter *.log | Get-Content -Tail 60; throw "The installed app could not answer with a model" }
           $uninstall = Start-Process -FilePath "$path\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
           if ($uninstall.ExitCode -or (Test-Path "$path\Mosaic Studio.exe")) { throw "Uninstall failed" }
       - uses: actions/upload-artifact@v4
@@ -108,8 +162,8 @@ jobs:
           path: dist/Mosaic-Studio-*
           compression-level: 0
           retention-days: 5
-      - if: runner.os == 'Windows' && always()
+      - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: installed-screenshots
+          name: installed-screenshots-${{ inputs.platform }}
           path: screenshots

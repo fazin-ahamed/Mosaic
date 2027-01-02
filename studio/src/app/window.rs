@@ -68,7 +68,33 @@ fn open(app: &tauri::App, home: &Path, light: bool) -> tauri::Result<WebviewWind
     // fills the whole client area and only supplies the caption buttons.
     #[cfg(not(target_os = "macos"))]
     let builder = builder.decorations(false).shadow(true);
-    builder.build()
+    let window = builder.build()?;
+    #[cfg(windows)]
+    round_corners(&window);
+    Ok(window)
+}
+
+// Windows 11 only rounds frameless windows that ask for it. Windows 10 has no
+// rounded windows and ignores the request.
+#[cfg(windows)]
+fn round_corners(window: &WebviewWindow) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    };
+    let Ok(hwnd) = window.hwnd() else { return };
+    let style = DWMWCP_ROUND;
+    // SAFETY: `hwnd` is this live window and `style` outlives the call.
+    let result = unsafe {
+        DwmSetWindowAttribute(
+            hwnd.0,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&raw const style).cast(),
+            size_of_val(&style) as u32,
+        )
+    };
+    if result < 0 {
+        eprintln!("Rounded corners are unavailable: {result:#x}");
+    }
 }
 
 #[tauri::command]

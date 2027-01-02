@@ -1,6 +1,6 @@
 # Install and build Mosaic Studio
 
-Use the [release archive for your platform](https://github.com/fazin-ahamed/Mosaic/releases/tag/v0.1.2) for a first run. The source archive contains the Studio project, inference overlays and guard. It leaves out generated libraries, weights, personal settings and research captures.
+Use the [release archive for your platform](https://github.com/fazin-ahamed/Mosaic/releases/tag/v0.2.0) for a first run. The source archive contains the Studio project, inference overlays and guard. It leaves out generated libraries, weights, personal settings and research captures.
 
 ## Check a download
 
@@ -8,9 +8,9 @@ Compare the hash with the entry in `SHA256SUMS` on the same release. The checksu
 
 | Platform | Run beside the downloaded archive |
 | --- | --- |
-| PowerShell | `Get-FileHash .\Mosaic-Studio-0.1.2-windows-x86_64-Setup.exe -Algorithm SHA256` |
-| macOS | `shasum -a 256 Mosaic-Studio-0.1.2-macos-arm64.dmg` |
-| Linux | `sha256sum Mosaic-Studio-0.1.2-linux-x86_64.AppImage` |
+| PowerShell | `Get-FileHash .\Mosaic-Studio-0.2.0-windows-x86_64-Setup.exe -Algorithm SHA256` |
+| macOS | `shasum -a 256 Mosaic-Studio-0.2.0-macos-arm64.dmg` |
+| Linux | `sha256sum Mosaic-Studio-0.2.0-linux-x86_64.AppImage` |
 
 ### Windows
 
@@ -32,9 +32,9 @@ Pick one format. Both system packages add **Mosaic Studio** to the application m
 
 | Format | Install or start |
 | --- | --- |
-| RPM | `sudo dnf install ./Mosaic-Studio-0.1.2-linux-x86_64.rpm` |
-| DEB | `sudo apt install ./Mosaic-Studio-0.1.2-linux-x86_64.deb` |
-| AppImage | `chmod +x Mosaic-Studio-0.1.2-linux-x86_64.AppImage && ./Mosaic-Studio-0.1.2-linux-x86_64.AppImage` |
+| RPM | `sudo dnf install ./Mosaic-Studio-0.2.0-linux-x86_64.rpm` |
+| DEB | `sudo apt install ./Mosaic-Studio-0.2.0-linux-x86_64.deb` |
+| AppImage | `chmod +x Mosaic-Studio-0.2.0-linux-x86_64.AppImage && ./Mosaic-Studio-0.2.0-linux-x86_64.AppImage` |
 | Archive | Extract the folder and run `./studio/Mosaic` inside it. |
 
 All four formats use CUDA for the supplied inference worker. From 0.2.0, the interface uses the system's WebKitGTK 4.1 and GTK 3 libraries, including in the AppImage. Packages target NVIDIA compute capability 8.6 and need working `nvidia-smi`, CUDA 13 runtime and cuBLAS on the system library path, glibc 2.43 or later, Python 3.11+, systemd user scopes and cgroup v2. The AppImage also needs FUSE for mounting. On systems without FUSE, use `--appimage-extract-and-run`. Use a graphical desktop with Wayland or X11.
@@ -173,7 +173,7 @@ The earlier 0.1.0 Linux archive also ran Qwen4 Unified on the RTX 3060. That run
 
 Run [Studio installer](../.github/workflows/installers.yml) with the successful Native Studio run ID and the desired OS. Windows also takes the Native Windows CUDA run ID. The workflow verifies each artifact digest before packaging. The [Mac job](https://github.com/fazin-ahamed/Mosaic/actions/runs/53202760392) mounts the disk image, validates the bundle and runs the Metal worker from the mounted volume. The [Windows job](https://github.com/fazin-ahamed/Mosaic/actions/runs/53202763625) installs the app, checks the Start menu shortcut, starts both workers with `--version` and uninstalls the app.
 
-On Linux, place the native Studio ZIP in `inputs/studio-ubuntu-24.04.zip` and the nine files matching [the runtime manifest](../studio/msc-dist.sha256) in `inputs/linux-runtime`. Use a fresh output directory. The packaging script needs desktop-file-utils, rpmbuild, dpkg-deb, mksquashfs and the [x86-64 AppImage type 2 runtime](https://github.com/AppImage/type2-runtime/commit/fedfad51acc2860b2916a1eef32ba4a500ff31ef) built at `fedfad5`. It checks the runtime digest before use.
+The Linux option reuses the published 0.1.2 CUDA worker after checking its hashes, then builds all four formats and opens the app from the extracted AppImage. To package by hand on Linux, place the native Studio ZIP in `inputs/studio-ubuntu-24.04.zip` and the nine files matching [the runtime manifest](../studio/msc-dist.sha256) in `inputs/linux-runtime`. Use a fresh output directory. The packaging script needs desktop-file-utils, rpmbuild, dpkg-deb, mksquashfs and the [x86-64 AppImage type 2 runtime](https://github.com/AppImage/type2-runtime/commit/fedfad51acc2860b2916a1eef32ba4a500ff31ef) built at `fedfad5`. It checks the runtime digest before use.
 
 ```sh
 python3 scripts/package_studio.py linux inputs dist --llama /path/to/matching/llama.cpp
