@@ -3,7 +3,7 @@ use crate::{
     model::Model,
     tools::{Rules, Step},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -19,15 +19,32 @@ pub struct Book {
     pub ram_limit_gib: u32,
     #[serde(default)]
     pub windows_backend: crate::native::WindowsBackend,
+    #[serde(default)]
+    pub server: crate::app::api::Options,
+    // The model loaded last. The local server falls back to it.
+    #[serde(default)]
+    pub recent: PathBuf,
     pub models: Vec<Model>,
     pub threads: Vec<Thread>,
     pub trials: Vec<Trial>,
+    // "system", "light" or "dark". Older libraries only recorded `light`.
+    #[serde(default)]
+    pub theme: String,
     pub light: bool,
     pub no_motion: bool,
     pub folded: bool,
 }
 #[derive(Default, Serialize, Deserialize)]
 pub struct Thread {
+    // Stable while threads are added and deleted. Assigned on open.
+    #[serde(default)]
+    pub id: u64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub updated: u64,
+    #[serde(skip)]
+    pub rev: u64,
     pub agent: bool,
     pub project: Option<PathBuf>,
     pub rules: Rules,
@@ -50,11 +67,22 @@ impl Book {
     pub fn open(home: &Path) -> Result<Self> {
         let path = home.join("library.json");
         if !path.try_exists()? {
-            return Ok(Self::default());
+            return Ok(Self {
+                theme: "system".into(),
+                ..Self::default()
+            });
         }
         let mut data: Self =
             serde_json::from_reader(std::io::BufReader::new(fs::File::open(path)?))?;
+        if !matches!(data.theme.as_str(), "system" | "light" | "dark") {
+            data.theme = if data.light { "light" } else { "dark" }.into();
+        }
+        let mut next = data.threads.iter().map(|t| t.id).max().unwrap_or(0);
         for thread in &mut data.threads {
+            if thread.id == 0 {
+                next += 1;
+                thread.id = next;
+            }
             if let Some(turn) = thread.turns.last_mut()
                 && matches!(turn.status.as_str(), "Working" | "Needs you")
             {
@@ -84,6 +112,21 @@ impl Book {
                 Some(&t.config) == e.config.as_ref() && t.build == e.build && t.device == e.device
             })
             .is_some_and(|t| t.cache)
+    }
+    pub fn thread(&mut self, id: u64) -> Result<&mut Thread> {
+        self.threads
+            .iter_mut()
+            .find(|t| t.id == id)
+            .context("This chat no longer exists.")
+    }
+    pub fn add_thread(&mut self) -> u64 {
+        let id = self.threads.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+        self.threads.push(Thread {
+            id,
+            updated: crate::update::now(),
+            ..Thread::default()
+        });
+        id
     }
     pub fn insert(&mut self, m: Model) -> usize {
         if let Some(i) = self.models.iter().position(|old| old.path == m.path) {
@@ -123,6 +166,9 @@ fn windows_backend_migrates_and_round_trips() {
 
 impl Thread {
     pub fn title(&self) -> String {
+        if !self.name.is_empty() {
+            return self.name.clone();
+        }
         self.turns
             .first()
             .map(|t| {

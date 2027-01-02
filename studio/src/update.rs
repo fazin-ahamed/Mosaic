@@ -46,8 +46,6 @@ impl Preferences {
 pub struct Updates {
     pub phase: Phase,
     pub release: Option<Release>,
-    pub visible: bool,
-    pub transition: u64,
 }
 #[derive(Default)]
 pub enum Phase {
@@ -68,12 +66,6 @@ impl Updates {
             self.phase,
             Phase::Checking | Phase::Downloading(_) | Phase::Installing | Phase::Installed
         )
-    }
-    pub fn show(&mut self) {
-        if !self.visible {
-            self.transition += 1;
-        }
-        self.visible = true;
     }
 }
 

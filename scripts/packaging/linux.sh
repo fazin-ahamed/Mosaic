@@ -24,7 +24,7 @@ cat >"$desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=Mosaic Studio
-Comment=Chat with local models and compare inference settings
+Comment=Run, chat with and serve local language models
 Exec=mosaic-studio %f
 Icon=mosaic-studio
 StartupWMClass=mosaic-studio
@@ -40,11 +40,11 @@ cat >"$work/studio.spec" <<EOF
 Name: mosaic-studio
 Version: $version
 Release: 1
-Summary: Native desktop app for local language models
+Summary: Desktop app for local language models
 License: LicenseRef-Mosaic
 URL: https://github.com/fazin-ahamed/Mosaic
 AutoReqProv: no
-Requires: glibc >= 2.43, libstdc++ >= 13, libgomp, libxcb, libxkbcommon-x11, vulkan-loader, fontconfig, python3 >= 3.11, systemd
+Requires: glibc >= 2.43, libstdc++ >= 13, libgomp, webkit2gtk4.1, gtk3, python3 >= 3.11, systemd
 %description
 Mosaic Studio runs local GGUF models. The NVIDIA worker needs an sm_86
 GPU, its driver, CUDA 13 runtime and cuBLAS. See /opt/mosaic-studio/README.md.
@@ -71,8 +71,8 @@ Section: utils
 Priority: optional
 Homepage: https://github.com/fazin-ahamed/Mosaic
 Installed-Size: $(du -sk "$tree" | cut -f1)
-Depends: libc6 (>= 2.43), libstdc++6 (>= 13), libgomp1, libxcb1, libxkbcommon-x11-0, libvulkan1, libfontconfig1, python3 (>= 3.11), systemd
-Description: Native desktop app for local language models
+Depends: libc6 (>= 2.43), libstdc++6 (>= 13), libgomp1, libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0, python3 (>= 3.11), systemd
+Description: Desktop app for local language models
  Mosaic Studio runs local GGUF models. The NVIDIA worker needs an sm_86
  GPU, its driver, CUDA 13 runtime and cuBLAS. See /opt/mosaic-studio/README.md.
 EOF

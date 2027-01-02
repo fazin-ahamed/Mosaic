@@ -32,7 +32,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig1-dev libasound2-dev libxcb-xkb-dev libx11-xcb-dev libvulkan-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev xvfb imagemagick
       - if: runner.os == 'macOS'
         run: |
           test "$(uname -m)" = arm64
@@ -41,28 +41,25 @@ jobs:
         with:
           workspaces: studio
           cache-on-failure: 'true'
-      - run: python -m compileall -q studio/native.py studio/qualify.py research/qwen4-35b-a3b/frontier/refresh/publish/runtime
+      - run: python -m compileall -q studio/native.py studio/qualify.py studio/window_check.py research/qwen4-35b-a3b/frontier/refresh/publish/runtime
       - run: cargo test --locked --release --manifest-path studio/Cargo.toml
       - run: cargo build --locked --release --manifest-path studio/Cargo.toml
-      - name: Launch the native executable and inspect a tiny GGUF header
-        shell: python
+      - name: Open the app, import a tiny GGUF and call the local server
+        shell: bash
         run: |
-          from pathlib import Path
-          import json, os, struct, subprocess, tempfile
-          def string(value):
-              return struct.pack("<Q", len(value)) + value.encode()
-          app = Path("studio/target/release/mosaic-studio" + (".exe" if os.name == "nt" else ""))
-          with tempfile.TemporaryDirectory() as tmp:
-              gguf = Path(tmp) / "local fixture.gguf"
-              data = struct.pack("<4sIQQ", b"GGUF", 3, 1, 5)
-              data += string("general.architecture") + struct.pack("<I", 8) + string("llama")
-              for key, value in [("context_length", 2048), ("attention.head_count", 8),
-                                 ("embedding_length", 128), ("block_count", 1)]:
-                  data += string("llama." + key) + struct.pack("<II", 4, value)
-              data += string("fixture.weight") + struct.pack("<IQIQ", 1, 1, 0, 0)
-              gguf.write_bytes(data + bytes(-len(data) % 32) + struct.pack("<f", 1.0))
-              result = subprocess.check_output([app, "--inspect", gguf], env=dict(os.environ, MOSAIC_HOME=tmp))
-              assert json.loads(result)["limit"] == 2048
+          app=studio/target/release/mosaic-studio
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s '-screen 0 1280x800x24' python studio/window_check.py "$app" screenshots
+          elif [ "$RUNNER_OS" = Windows ]; then
+            python studio/window_check.py "$app.exe" screenshots
+          else
+            python studio/window_check.py "$app" screenshots
+          fi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-${{ matrix.os }}
+          path: screenshots
       - uses: actions/upload-artifact@v4
         with:
           name: studio-${{ matrix.os }}

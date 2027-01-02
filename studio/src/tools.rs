@@ -76,13 +76,6 @@ impl Step {
             None
         }
     }
-    pub fn request(&self) -> String {
-        match self.call.tool.as_str(){
-            "write"=>format!("Write {}\n\nCurrent file\n{}\n\nProposed file\n{}",self.call.input,self.before.as_deref().unwrap_or("(new file)"),self.call.text),
-            "tests"=>"Run python3 -I -B -m unittest discover in the selected folder. Project code can read the whole folder. Linux sandbox, read-only project, no network.".into(),
-            _=>format!("{} {}",self.call.tool,self.call.input)
-        }
-    }
 }
 impl Rules {
     pub fn read_only() -> Self {

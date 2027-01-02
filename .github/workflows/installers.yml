@@ -97,6 +97,8 @@ jobs:
             $help = & "$path\runtime\windows\build-unified-$backend\bin\llama-server.exe" --help 2>&1 | Out-String
             if ($LASTEXITCODE -or $help -notmatch 'draft-dflash2') { throw "$backend missing DFlash2" }
           }
+          python studio\window_check.py "$path\Mosaic Studio.exe" screenshots
+          if ($LASTEXITCODE) { throw "The installed app did not open" }
           $uninstall = Start-Process -FilePath "$path\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
           if ($uninstall.ExitCode -or (Test-Path "$path\Mosaic Studio.exe")) { throw "Uninstall failed" }
       - uses: actions/upload-artifact@v4
@@ -106,3 +108,8 @@ jobs:
           path: dist/Mosaic-Studio-*
           compression-level: 0
           retention-days: 5
+      - if: runner.os == 'Windows' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installed-screenshots
+          path: screenshots

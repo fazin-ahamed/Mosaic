@@ -325,7 +325,7 @@ pub fn guarded_worker(args: &[String]) -> Result<()> {
         } else {
             cmd.args(["-ngl", "999", "--device", "CUDA0"]);
         }
-        cmd.args(["-b", "256", "-ub", "64"]);
+        cmd.args(["-b", "256", "-ub", "64", "--alias", &model::alias(model)]);
         cmd
     };
     cmd.args([
@@ -539,6 +539,25 @@ impl Engine {
         } else {
             req.bearer_auth(&self.key)
         }
+    }
+    /// Treat a connected test server as a worker Studio started.
+    #[cfg(test)]
+    pub fn managed(mut self, model: Model) -> Self {
+        self.config = Some(Config {
+            ram_limit_gib: 0,
+            backend: Default::default(),
+            model,
+            ctx: 8192,
+            gpu: false,
+            slots: 16,
+        });
+        self._lease = Some(Arc::new(tempfile::NamedTempFile::new().unwrap()));
+        self
+    }
+    /// Pass another app's request to this worker.
+    pub async fn forward(&self, endpoint: &str, body: &Value) -> Result<reqwest::Response> {
+        let request = self.request(endpoint).json(body);
+        Ok(request.timeout(Duration::from_secs(3600)).send().await?)
     }
     pub async fn connect(port: u16) -> Result<Vec<Self>> {
         ensure!(port > 0, "Enter a local server port");

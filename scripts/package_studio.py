@@ -43,6 +43,9 @@ def notices(out):
         for path in sorted(folder.iterdir()):
             if path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE")) and path.is_file():
                 seen.setdefault(path.read_bytes(), []).append(label + "/" + path.name)
+    # The interface ships these libraries and fonts inside the executable.
+    for path in sorted((STUDIO / "ui").rglob("LICENSE*")):
+        seen.setdefault(path.read_bytes(), []).append(path.relative_to(STUDIO).as_posix())
     with out.open("wb") as dst:
         for body, labels in seen.items():
             dst.write(("\n".join(labels) + "\n\n").encode() + body + b"\n\n")
